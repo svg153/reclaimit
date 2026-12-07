@@ -28,6 +28,8 @@ func requireGit(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available:", err)
 	}
+	// #nosec G204 -- test bootstrap; the binary and args are constants,
+	// and t.TempDir() is not a real security risk in a test.
 	probe := exec.Command("git", "init", "-b", "main", filepath.Join(t.TempDir(), "probe"))
 	if out, err := probe.CombinedOutput(); err != nil {
 		t.Skipf("git too old for init -b: %v\n%s", err, out)

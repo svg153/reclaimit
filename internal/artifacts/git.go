@@ -17,6 +17,9 @@ func ExecGit(ctx context.Context, dir string, args ...string) (string, error) {
 	full := make([]string, 0, len(args)+2)
 	full = append(full, "-C", dir)
 	full = append(full, args...)
+	// #nosec G204 -- the git binary is fixed to the constant "git"; the
+	// variable arguments are user-supplied paths, which is the whole point
+	// of a git artifact classifier.
 	cmd := exec.CommandContext(ctx, "git", full...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
