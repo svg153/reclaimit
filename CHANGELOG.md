@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.11.0](https://github.com/svg153/reclaimit/compare/v0.10.0...v0.11.0) (2026-12-07)
+
+
+### Features
+
+* **classify:** add git-aware safety classifier for agent artifacts ([#146](https://github.com/svg153/reclaimit/issues/146)) ([72f8143](https://github.com/svg153/reclaimit/commit/72f8143f2b13993b1a7f61c81493ed4b8f4974e8))
+* **scanner:** add field-evidence cache and agent-artifact categories ([#143](https://github.com/svg153/reclaimit/issues/143)) ([95a44d8](https://github.com/svg153/reclaimit/commit/95a44d8fe645d29b271bdd8c94c84b4475e47ecf))
+
 ## [0.10.0](https://github.com/svg153/reclaimit/compare/v0.9.0...v0.10.0) (2026-09-16)
 
 
