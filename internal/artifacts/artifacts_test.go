@@ -63,10 +63,10 @@ func newGitFileRepo(t *testing.T, root, name, pointerContent string) string {
 
 func mergedSafeResponses() map[string]string {
 	return map[string]string{
-		"remote":                                    "origin\n",
-		"rev-parse HEAD":                            testSHA + "\n",
+		"remote":         "origin\n",
+		"rev-parse HEAD": testSHA + "\n",
 		"log --branches --not --remotes --format=%H": "\n",
-		"branch -r --contains " + testSHA:           "  origin/HEAD -> origin/main\n  origin/main\n",
+		"branch -r --contains " + testSHA:            "  origin/HEAD -> origin/main\n  origin/main\n",
 	}
 }
 
@@ -100,8 +100,8 @@ func TestClassify(t *testing.T) {
 				newRepo(t, root, "clone")
 			},
 			git: &fakeGit{responses: map[string]string{
-				"remote":                         "origin\n",
-				"rev-parse HEAD":                 testSHA + "\n",
+				"remote":         "origin\n",
+				"rev-parse HEAD": testSHA + "\n",
 				"log --branches --not --remotes --format=%H": "ffffffffffffffffffffffffffffffffffffffff\n",
 			}},
 			want: map[string]string{
@@ -117,10 +117,10 @@ func TestClassify(t *testing.T) {
 				newRepo(t, root, "clone")
 			},
 			git: &fakeGit{responses: map[string]string{
-				"remote":                                    "origin\n",
-				"rev-parse HEAD":                            testSHA + "\n",
+				"remote":         "origin\n",
+				"rev-parse HEAD": testSHA + "\n",
 				"log --branches --not --remotes --format=%H": "\n",
-				"branch -r --contains " + testSHA:           "",
+				"branch -r --contains " + testSHA:            "",
 			}},
 			want: map[string]string{
 				"clone": VerdictUnpushedKeep,
@@ -193,8 +193,8 @@ func TestClassify(t *testing.T) {
 				newRepo(t, root, "clone")
 			},
 			git: &fakeGit{responses: map[string]string{
-				"remote":                                    "origin\n",
-				"rev-parse HEAD":                            testSHA + "\n",
+				"remote":         "origin\n",
+				"rev-parse HEAD": testSHA + "\n",
 				"log --branches --not --remotes --format=%H": "\n",
 			}, errs: map[string]error{
 				"branch -r --contains " + testSHA: errors.New("boom"),
@@ -217,9 +217,9 @@ func TestClassify(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
-			git:       &fakeGit{responses: map[string]string{}},
-			want:      map[string]string{"leftover": VerdictOrphanSafe},
-			wantNoGit: true,
+			git:         &fakeGit{responses: map[string]string{}},
+			want:        map[string]string{"leftover": VerdictOrphanSafe},
+			wantNoGit:   true,
 			wantSummary: map[string]int{VerdictOrphanSafe: 1},
 		},
 		{

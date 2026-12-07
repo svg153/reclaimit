@@ -65,7 +65,7 @@ func TestClassifyRealGit(t *testing.T) {
 	if err := os.MkdirAll(bare, 0o755); err != nil {
 		t.Fatal(err)
 	}
-		runGit(t, bare, "init", "--bare", "-b", "main", bare)
+	runGit(t, bare, "init", "--bare", "-b", "main", bare)
 
 	// Clone with its commit pushed: merged-safe.
 	cloneMerged := newCommitRepo(t, filepath.Join(root, "clone-merged"), bare)
