@@ -1039,3 +1039,55 @@ func TestRunCleanPropagatesPreviewAndSummaryWriteErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestRun_ClassifyOrphanOnly(t *testing.T) {
+	root := t.TempDir()
+	mustMkdirRootTest(t, filepath.Join(root, "leftover"))
+	if err := os.WriteFile(filepath.Join(root, "leftover", "notes.txt"), []byte("notes\n"), 0o644); err != nil {
+		t.Fatalf("writing fixture: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"classify", "--root", root}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d (stderr: %s)", code, stderr.String())
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "leftover") || !strings.Contains(out, "orphan-safe") {
+		t.Errorf("expected orphan-safe verdict for leftover dir, got:\n%s", out)
+	}
+}
+
+func TestRun_ClassifyRejectsMarkdown(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"classify", "--format", "markdown"}, &stdout, &stderr)
+	if code != 1 {
+		t.Errorf("expected exit 1, got %d", code)
+	}
+	if !strings.Contains(stderr.String(), "does not support --format markdown") {
+		t.Errorf("unexpected stderr: %s", stderr.String())
+	}
+}
+
+func TestRun_ClassifyWritesOutputFile(t *testing.T) {
+	root := t.TempDir()
+	outFile := filepath.Join(t.TempDir(), "report.json")
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"classify", "--root", root, "--format", "json", "--out", outFile}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d (stderr: %s)", code, stderr.String())
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("expected no stdout when --out is set, got %q", stdout.String())
+	}
+	data, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatalf("reading report file: %v", err)
+	}
+	var report struct {
+		Root string `json:"root"`
+	}
+	if err := json.Unmarshal(data, &report); err != nil {
+		t.Fatalf("report file is not valid JSON: %v", err)
+	}
+}

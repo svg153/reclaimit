@@ -39,6 +39,8 @@ Run `reclaimit doctor` after installing to check the local binary, runtime, and 
   same-filesystem quarantine so changed data is preserved.
 - Exports and imports versioned JSON selection manifests for repeatable,
   auditable dry runs; changed or missing candidates fail closed and are reported.
+- Classifies agent worktrees and clones by git safety (`reclaimit classify`),
+  separating safe leftovers from directories holding unpushed work.
 - Ships as one Go binary for Linux, macOS, and Windows.
 
 ## Quick start
@@ -142,6 +144,7 @@ The tools complement each other: use a general analyzer to understand the whole 
 | Command | Purpose |
 | --- | --- |
 | `analyze` | Scan and produce a report |
+| `classify` | Classify git worktrees and clones by git safety |
 | `tui` | Review results in an interactive terminal tree |
 | `clean` | Preview or delete selected candidates |
 | `doctor` | Check the local installation and runtime environment |
@@ -188,11 +191,27 @@ marker, old relevant marker or source activity, and at least one generated
 artifact. Findings are reported separately with `review_only: true`; they are
 never cleanup candidates and never enter selection manifests.
 
-Run `reclaimit help analyze`, `reclaimit help tui`, `reclaimit help clean`, or `reclaimit help doctor` for the complete help text.
+`reclaimit classify --root PATH` inspects git worktrees and clones under PATH
+and reports each one with a verdict, path, and size. It is read-only: it never
+deletes, moves, or modifies anything.
+
+| Verdict | Meaning |
+| --- | --- |
+| `merged-safe` | HEAD is contained in a remote branch; the work is recoverable remotely |
+| `unpushed-keep` | local commits exist on no remote; this is the only copy of the work |
+| `orphan-safe` | no valid git metadata; leftover of a pruned worktree or deleted clone |
+| `unknown` | state cannot be verified (git failing or no remote); report only |
+
+Classification is fail-closed: anything that cannot be proven safe
+(`unpushed-keep`, `unknown`) is never reported as safe to delete. Accepts
+`--format plain|json` (markdown is not supported), `--workers N`, and
+`--out FILE`.
+
+Run `reclaimit help analyze`, `reclaimit help classify`, `reclaimit help tui`, `reclaimit help clean`, or `reclaimit help doctor` for the complete help text.
 
 ## Safety model
 
-`analyze` and `tui` are read-only. `clean` requires either `--dry-run` or `--yes`.
+`analyze`, `tui`, and `classify` are read-only. `clean` requires either `--dry-run` or `--yes`.
 
 Each reported cleanup candidate includes a safety note that explains why the
 matched artifact is reviewable, for example because it is a cache, build output,

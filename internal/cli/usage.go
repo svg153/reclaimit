@@ -13,6 +13,7 @@ Usage:
 Commands:
   analyze    Scan and print a report
   clean      Delete the selected candidates after review
+  classify   Classify agent worktrees and clones by git safety
   diff       Compare two versioned JSON reports without rescanning
   doctor     Check the local reclaimit installation
   tui        Open the interactive review interface
@@ -29,6 +30,31 @@ Use "reclaimit <command> --help" for more information about a command.
 Compares two versioned JSON reports without reading or modifying the scanned
 filesystem. Anonymous reports retain aggregate comparisons but omit path-level
 candidate changes.
+`
+	}
+	if topic == "classify" {
+		return `Usage:
+  reclaimit classify [flags]
+
+Classifies git worktrees and clones under the target directory so you can tell
+safe leftovers from directories holding the only copy of work. This command is
+read-only: it never deletes, moves, or modifies anything.
+
+Each candidate receives one verdict:
+  merged-safe   HEAD is contained in a remote branch; work is recoverable remotely
+  unpushed-keep local commits exist on no remote; this is the only copy of the work
+  orphan-safe   no valid git metadata; leftover of a pruned worktree or deleted clone
+  unknown       state cannot be verified (git failing or no remote); report only
+
+Flags:
+  -root PATH
+      path to scan (default: current directory)
+  -format plain|json
+      output format (markdown is not supported)
+  -workers N
+      maximum concurrent classifications (default 8)
+  -out FILE
+      write the report to a file instead of stdout
 `
 	}
 
