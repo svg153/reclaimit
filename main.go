@@ -8,9 +8,9 @@ import (
 	"strings"
 
 	"github.com/svg153/reclaimit/internal/artifacts"
-		"github.com/svg153/reclaimit/internal/cli"
+	"github.com/svg153/reclaimit/internal/cli"
 	"github.com/svg153/reclaimit/internal/doctor"
-		"github.com/svg153/reclaimit/internal/logger"
+	"github.com/svg153/reclaimit/internal/logger"
 	"github.com/svg153/reclaimit/internal/renderer"
 	"github.com/svg153/reclaimit/internal/reportdiff"
 	"github.com/svg153/reclaimit/internal/scanner"
