@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/svg153/reclaimit/internal/artifacts"
 	"github.com/svg153/reclaimit/internal/cli"
 	"github.com/svg153/reclaimit/internal/doctor"
 	"github.com/svg153/reclaimit/internal/logger"
@@ -61,6 +62,24 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			return exitf(stderr, "error: writing diff report: %v\n", err)
 		}
 		return 0
+	}
+
+	if cfg.Command == "classify" {
+		if cfg.Format == "markdown" {
+			return exitf(stderr, "error: classify does not support --format markdown; use plain or json\n")
+		}
+		classifyReport, err := artifacts.Classify(ctx, artifacts.Options{
+			Root:    cfg.Root,
+			Workers: cfg.Workers,
+		})
+		if err != nil {
+			return exitf(stderr, "error: %v\n", err)
+		}
+		var output strings.Builder
+		if err := artifacts.Render(&output, classifyReport, cfg.Format); err != nil {
+			return exitf(stderr, "error: %v\n", err)
+		}
+		return writeOutput(stdout, stderr, cfg.OutFile, output.String())
 	}
 
 	if cfg.Quiet {

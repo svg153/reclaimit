@@ -118,7 +118,7 @@ func ParseConfig(args []string) (Options, error) {
 			cfg.DiffBefore = args[1]
 			cfg.DiffAfter = args[2]
 			return cfg, nil
-		case "analyze", "clean", "doctor", "tui":
+		case "analyze", "clean", "classify", "doctor", "tui":
 			cfg.Command = args[0]
 			args = args[1:]
 		default:
@@ -292,7 +292,7 @@ func ParseConfig(args []string) (Options, error) {
 
 func validHelpTopic(topic string) bool {
 	switch topic {
-	case "analyze", "clean", "doctor", "tui", "diff":
+	case "analyze", "clean", "classify", "doctor", "tui", "diff":
 		return true
 	default:
 		return false

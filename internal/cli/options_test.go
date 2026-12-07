@@ -516,3 +516,19 @@ func TestParseConfigCleanupPlanFlags(t *testing.T) {
 		t.Fatal("expected --plan to require clean")
 	}
 }
+
+// TestParseConfigClassifyCommand validates classify command parsing.
+func TestParseConfigClassifyCommand(t *testing.T) {
+	root := t.TempDir()
+	cfg, err := ParseConfig([]string{"classify", "--root", root, "--format", "json", "--workers", "4", "--out", "report.json"})
+	if err != nil {
+		t.Fatalf("ParseConfig classify: %v", err)
+	}
+	if cfg.Command != "classify" || cfg.Format != "json" || cfg.Workers != 4 || cfg.OutFile != "report.json" {
+		t.Fatalf("unexpected classify config: %+v", cfg)
+	}
+	help, err := ParseConfig([]string{"classify", "--help"})
+	if err != nil || help.Command != "help" || help.HelpTopic != "classify" {
+		t.Fatalf("unexpected classify help config: %+v, %v", help, err)
+	}
+}

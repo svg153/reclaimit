@@ -104,3 +104,12 @@ func TestValidLogLevel_TrimsWhitespace(t *testing.T) {
 		t.Error("expected trimmed debug to be valid")
 	}
 }
+
+func TestUsageText_ClassifyTopic(t *testing.T) {
+	text := UsageText("classify")
+	for _, want := range []string{"reclaimit classify", "merged-safe", "unpushed-keep", "orphan-safe", "unknown", "read-only"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("expected classify help to contain %q, got:\n%s", want, text)
+		}
+	}
+}
