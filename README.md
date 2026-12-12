@@ -197,10 +197,12 @@ deletes, moves, or modifies anything.
 
 | Verdict | Meaning |
 | --- | --- |
-| `merged-safe` | HEAD is contained in a remote branch; the work is recoverable remotely |
+| `merged-safe` | HEAD is contained in a remote-tracking branch and local checks found no protected data |
 | `unpushed-keep` | local commits exist on no remote; this is the only copy of the work |
 | `orphan-safe` | no valid git metadata; leftover of a pruned worktree or deleted clone |
 | `unknown` | state cannot be verified (git failing or no remote); report only |
+
+Classification checks each clone or linked worktree independently, including detached HEADs and worktrees that share repository metadata. Staged, unstaged, untracked, and ignored data prevent a safe verdict. Submodules and index entries that can hide local changes are also protected. Git errors or malformed evidence yield `unknown`. JSON fields and verdict values are unchanged. Classification reads local remote-tracking refs and worktree state without fetching or stashing.
 
 Classification is fail-closed: anything that cannot be proven safe
 (`unpushed-keep`, `unknown`) is never reported as safe to delete. Accepts

@@ -19,7 +19,7 @@ import (
 // verdict.
 const (
 	// VerdictMergedSafe means HEAD is contained in a remote branch and no
-	// local branch holds unpushed commits; the work is recoverable remotely.
+	// local branch holds unpushed commits, with no protected local data.
 	VerdictMergedSafe = "merged-safe"
 	// VerdictUnpushedKeep means commits exist on no remote, or HEAD is
 	// contained in no remote branch; this is the only copy of the work.
@@ -272,8 +272,19 @@ func classifyRepo(ctx context.Context, git GitRunner, path string) Entry {
 		entry.Reason = fmt.Sprintf("HEAD %s is contained in no remote branch", shortSHA(head))
 		return entry
 	}
+	evidence, err := inspectWorktree(ctx, git, path)
+	if err != nil {
+		entry.Verdict = VerdictUnknown
+		entry.Reason = fmt.Sprintf("local worktree verification failed: %v", err)
+		return entry
+	}
+	if evidence != worktreeClean {
+		entry.Verdict = VerdictUnknown
+		entry.Reason = string(evidence)
+		return entry
+	}
 	entry.Verdict = VerdictMergedSafe
-	entry.Reason = fmt.Sprintf("HEAD %s is contained in remote branch %s", shortSHA(head), branch)
+	entry.Reason = fmt.Sprintf("HEAD %s is contained in remote branch %s; local worktree is clean", shortSHA(head), branch)
 	return entry
 }
 

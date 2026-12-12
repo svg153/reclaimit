@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// GitRunner executes one git command inside dir and returns its trimmed
+// GitRunner executes one git command inside dir and returns its raw
 // stdout. Implementations must respect ctx cancellation.
 type GitRunner func(ctx context.Context, dir string, args ...string) (string, error)
 
