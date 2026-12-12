@@ -170,3 +170,46 @@ func TestClassifyRealGit(t *testing.T) {
 		}
 	}
 }
+
+func TestClassifyPushedWithLocalData(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires real Git")
+	}
+	requireGit(t)
+	for _, scenario := range []struct {
+		name   string
+		path   string
+		stage  bool
+		ignore bool
+	}{
+		{name: "unstaged", path: "README.md"},
+		{name: "staged", path: "README.md", stage: true},
+		{name: "untracked", path: "local.txt"},
+		{name: "ignored", path: "local.txt", ignore: true},
+		{name: "nested repository", path: "nested"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			bare := t.TempDir()
+			runGit(t, bare, "init", "--bare", "-b", "main")
+			root := t.TempDir()
+			repo := newCommitRepo(t, root, bare)
+			if scenario.ignore {
+				if err := os.WriteFile(filepath.Join(repo, ".git", "info", "exclude"), []byte("local.txt\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario.name == "nested repository" {
+				newCommitRepo(t, filepath.Join(repo, scenario.path), "")
+			} else if err := os.WriteFile(filepath.Join(repo, scenario.path), []byte("local work\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if scenario.stage {
+				runGit(t, repo, "add", scenario.path)
+			}
+			entry := classifyRepo(context.Background(), ExecGit, repo)
+			if entry.Verdict == VerdictMergedSafe || entry.Verdict == VerdictOrphanSafe {
+				t.Errorf("local data received a safe verdict: %+v", entry)
+			}
+		})
+	}
+}

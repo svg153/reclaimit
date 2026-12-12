@@ -67,6 +67,8 @@ func mergedSafeResponses() map[string]string {
 		"rev-parse HEAD": testSHA + "\n",
 		"log --branches --not --remotes --format=%H": "\n",
 		"branch -r --contains " + testSHA:            "  origin/HEAD -> origin/main\n  origin/main\n",
+		"--no-optional-locks status --porcelain=v1 -z --untracked-files=all --ignored=matching --ignore-submodules=none": "",
+		"ls-files -v --stage -z": "",
 	}
 }
 
