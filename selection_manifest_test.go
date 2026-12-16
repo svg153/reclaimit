@@ -96,6 +96,9 @@ func TestCleanupPlanCLIRequiresReviewAndFailsClosed(t *testing.T) {
 	if !strings.Contains(stdout.String(), "[CLEAN]") {
 		t.Fatalf("plan apply did not report cleanup: %s", stdout.String())
 	}
+	if !strings.Contains(stdout.String(), "[HISTORY] Operation ") {
+		t.Fatalf("plan apply did not report its local history record: %s", stdout.String())
+	}
 	if _, err := os.Stat(candidate); err != nil {
 		t.Fatalf("plan apply removed candidate without verified inactive activity: %v", err)
 	}
@@ -113,6 +116,33 @@ func TestCleanupPlanCLIRequiresReviewAndFailsClosed(t *testing.T) {
 	stderr.Reset()
 	if code := Run([]string{"clean", "--root", root, "--min-candidate-size", "0", "--plan", planPath, "--yes"}, &stdout, &stderr); code == 0 || !strings.Contains(stderr.String(), "cleanup plan validation failed") {
 		t.Fatalf("changed plan should fail closed: code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestRunCleanFailsClosedWhenPlanChangesAfterValidation(t *testing.T) {
+	root := t.TempDir()
+	candidate := filepath.Join(root, "node_modules")
+	if err := os.MkdirAll(candidate, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	planPath := filepath.Join(root, "cleanup-plan.json")
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"analyze", "--root", root, "--min-candidate-size", "0", "--export-plan", planPath}, &stdout, &stderr); code != 0 {
+		t.Fatalf("plan export returned %d: %s", code, stderr.String())
+	}
+	original := readCleanupPlanBytes
+	readCleanupPlanBytes = func(string) ([]byte, error) { return nil, os.ErrPermission }
+	t.Cleanup(func() { readCleanupPlanBytes = original })
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run([]string{"clean", "--root", root, "--min-candidate-size", "0", "--plan", planPath, "--yes"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "identify cleanup plan") {
+		t.Fatalf("plan read failure after validation = (%d, %q)", code, stderr.String())
+	}
+	if _, err := os.Stat(candidate); err != nil {
+		t.Fatalf("cleanup continued after plan read failure: %v", err)
 	}
 }
 

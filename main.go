@@ -2,6 +2,8 @@ package reclaimit
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +13,7 @@ import (
 	"github.com/svg153/reclaimit/internal/artifacts"
 	"github.com/svg153/reclaimit/internal/cli"
 	"github.com/svg153/reclaimit/internal/doctor"
+	"github.com/svg153/reclaimit/internal/history"
 	"github.com/svg153/reclaimit/internal/logger"
 	"github.com/svg153/reclaimit/internal/providers"
 	"github.com/svg153/reclaimit/internal/renderer"
@@ -24,6 +27,8 @@ var runTUI = tui.Run
 var runDockerProvider = func(ctx context.Context) providers.Result {
 	return (providers.Docker{}).Inventory(ctx)
 }
+
+var readCleanupPlanBytes = os.ReadFile
 
 func Run(args []string, stdout, stderr io.Writer) int {
 	return RunContext(context.Background(), args, stdout, stderr)
@@ -283,6 +288,28 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			}
 		}
 
+		historyDirectory := ""
+		if !cfg.DryRun {
+			historyDirectory, err = history.DefaultDirectory()
+			if err != nil {
+				if cfg.Anonymous {
+					return exitf(stderr, "error: unable to initialize anonymous cleanup history\n")
+				}
+				return exitf(stderr, "error: initialize cleanup history: %v\n", err)
+			}
+		}
+		planID := ""
+		if cfg.PlanImport != "" {
+			planBytes, err := readCleanupPlanBytes(cfg.PlanImport)
+			if err != nil {
+				if cfg.Anonymous {
+					return exitf(stderr, "error: unable to identify anonymous cleanup plan\n")
+				}
+				return exitf(stderr, "error: identify cleanup plan: %v\n", err)
+			}
+			planHash := sha256.Sum256(planBytes)
+			planID = hex.EncodeToString(planHash[:])
+		}
 		cleanResult, err := scanner.CleanWithContext(ctx, report.SelectedCandidates, scanner.CleanOptions{
 			DryRun:            cfg.DryRun,
 			Logger:            cfg.Logger,
@@ -290,6 +317,8 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			Catalog:           analyzeOpts.Catalog,
 			RiskProfile:       cfg.RiskProfile,
 			ProjectPolicyFile: cfg.ProjectPolicyFile,
+			HistoryDirectory:  historyDirectory,
+			PlanID:            planID,
 		})
 		if err != nil {
 			return exitf(stderr, "error: %v\n", err)
@@ -311,6 +340,11 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 				return exitf(stderr, "error: %v\n", err)
 			}
 		} else {
+			if cleanResult.OperationID != "" {
+				if err := writef(stdout, "\n[HISTORY] Operation %s recorded locally.\n", cleanResult.OperationID); err != nil {
+					return exitf(stderr, "error: writing cleanup history identifier: %v\n", err)
+				}
+			}
 			postCleanOpts := toScannerOpts(cfg)
 			postCleanOpts.Catalog = analyzeOpts.Catalog
 			postCleanReport, err := scanner.AnalyzeWithContext(

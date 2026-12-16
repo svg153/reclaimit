@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/svg153/reclaimit/internal/history"
 	"github.com/svg153/reclaimit/internal/process"
 )
 
@@ -23,6 +24,8 @@ type CleanOptions struct {
 	RiskProfile       string
 	ProjectPolicyFile string
 	ProcessAdapter    process.Adapter
+	HistoryDirectory  string
+	PlanID            string
 }
 
 type CleanIssue struct {
@@ -43,6 +46,7 @@ type CleanResult struct {
 	SkippedCandidates int
 	FailedBytes       int64
 	FailedCandidates  int
+	OperationID       string
 	Issues            []CleanIssue
 }
 
@@ -56,6 +60,7 @@ type verifiedCandidate struct {
 	policySnapshot string
 	processRoot    string
 	processAdapter process.Adapter
+	recordState    func(status, quarantinePath, message string) error
 }
 
 type cleanOperations struct {
@@ -216,16 +221,51 @@ func cleanWithContextAndOperations(ctx context.Context, candidates []Candidate, 
 		)
 		return result, nil
 	}
+	var store history.Store
+	var operation history.Operation
+	if options.HistoryDirectory != "" {
+		var err error
+		store, operation, err = startHistory(options, result, normalized, verified)
+		if err != nil {
+			return result, err
+		}
+		result.OperationID = operation.ID
+	}
 
 	for _, item := range verified {
 		if err := ctx.Err(); err != nil {
+			if options.HistoryDirectory != "" {
+				operation.Status = history.StatusInterrupted
+				operation.Error = "cleanup canceled"
+				_ = store.Save(operation)
+			}
 			return result, err
+		}
+		if options.HistoryDirectory != "" {
+			itemIndex := historyItemIndex(operation.Items, item.candidate.Path)
+			item.recordState = func(status, quarantinePath, message string) error {
+				if itemIndex < 0 {
+					return errors.New("cleanup history item is missing")
+				}
+				operation.Items[itemIndex].Status = status
+				operation.Items[itemIndex].QuarantinePath = quarantinePath
+				operation.Items[itemIndex].Error = message
+				return store.Save(operation)
+			}
 		}
 		deleted, issue := quarantineAndDeleteWithContext(ctx, item, operations)
 		if err := ctx.Err(); err != nil {
+			if options.HistoryDirectory != "" {
+				operation.Status = history.StatusInterrupted
+				operation.Error = "cleanup canceled"
+				_ = store.Save(operation)
+			}
 			return result, err
 		}
 		if issue != nil {
+			if item.recordState != nil {
+				_ = item.recordState(issue.Status, issue.QuarantinePath, issue.Reason)
+			}
 			result.addIssue(item.candidate, *issue)
 			logger.Warn("clean candidate outcome",
 				"path", item.candidate.Path,
@@ -237,6 +277,11 @@ func cleanWithContextAndOperations(ctx context.Context, candidates []Candidate, 
 		if !deleted {
 			continue
 		}
+		if item.recordState != nil {
+			if err := item.recordState(history.StatusDeleted, "", ""); err != nil {
+				result.addIssue(item.candidate, CleanIssue{Status: "warning", Reason: "candidate deleted but cleanup history update failed", Bytes: item.actualBytes})
+			}
+		}
 
 		result.DeletedCandidates++
 		result.DeletedBytes += item.actualBytes
@@ -244,6 +289,15 @@ func cleanWithContextAndOperations(ctx context.Context, candidates []Candidate, 
 			"path", item.candidate.Path,
 			"bytes", item.actualBytes,
 		)
+	}
+	if options.HistoryDirectory != "" {
+		operation.Status = history.StatusComplete
+		if result.FailedCandidates > 0 || result.SkippedCandidates > 0 {
+			operation.Status = history.StatusFailed
+		}
+		if err := store.Save(operation); err != nil {
+			logger.Error("cleanup history final update failed", "operation_id", operation.ID)
+		}
 	}
 
 	logger.Info("clean completed",
@@ -321,6 +375,12 @@ func quarantineAndDeleteWithContext(ctx context.Context, item verifiedCandidate,
 	if issue := validateCandidateScope(Candidate{Path: quarantinePath}, item.root); issue != nil {
 		return false, &CleanIssue{Status: "failed", Reason: "unsafe quarantine path: " + issue.Reason, Bytes: item.actualBytes, QuarantinePath: quarantinePath}
 	}
+	if item.recordState != nil {
+		if err := item.recordState(history.StatusPrepared, quarantinePath, ""); err != nil {
+			_ = operations.remove(quarantineDir)
+			return false, &CleanIssue{Status: "failed", Reason: "cleanup history write failed before quarantine", Bytes: item.actualBytes}
+		}
+	}
 	// Repeat admission immediately before detaching the candidate. A marker,
 	// Git index, ignore rule, or ancestor may have changed since preflight.
 	if err := ctx.Err(); err != nil {
@@ -364,6 +424,11 @@ func quarantineAndDeleteWithContext(ctx context.Context, item verifiedCandidate,
 			reason += fmt.Sprintf("; empty quarantine cleanup: %v", cleanupErr)
 		}
 		return false, &CleanIssue{Status: "failed", Reason: reason, Bytes: item.actualBytes}
+	}
+	if item.recordState != nil {
+		if err := item.recordState(history.StatusQuarantined, quarantinePath, ""); err != nil {
+			return false, &CleanIssue{Status: "failed", Reason: "cleanup history update failed after quarantine; data was preserved", Bytes: item.actualBytes, QuarantinePath: quarantinePath}
+		}
 	}
 
 	quarantinedInfo, err := operations.lstat(quarantinePath)
@@ -428,6 +493,57 @@ func quarantinedIssue(path string, bytes int64, action string, err error) *Clean
 		Bytes:          bytes,
 		QuarantinePath: path,
 	}
+}
+
+func startHistory(options CleanOptions, result CleanResult, candidates []Candidate, verified []verifiedCandidate) (history.Store, history.Operation, error) {
+	root := options.Root
+	if root == "" {
+		if len(candidates) > 0 {
+			root = candidates[0].root
+		}
+	}
+	if root == "" {
+		return history.Store{}, history.Operation{}, errors.New("cleanup history requires a verified root")
+	}
+	operation, err := history.NewOperation(root, options.PlanID, "cli", time.Now().UTC())
+	if err != nil {
+		return history.Store{}, history.Operation{}, err
+	}
+	if operation.PlanID == "" {
+		operation.PlanID = operation.ID
+	}
+	for index, candidate := range candidates {
+		item := history.Item{ID: fmt.Sprintf("item-%d", index+1), Path: candidate.Path, Status: history.StatusPending, Bytes: candidate.Bytes}
+		for _, verifiedItem := range verified {
+			if verifiedItem.candidate.Path == candidate.Path {
+				item.Bytes = verifiedItem.actualBytes
+				item.Measured = true
+				break
+			}
+		}
+		for _, issue := range result.Issues {
+			if issue.Path == candidate.Path {
+				item.Status = issue.Status
+				item.Error = issue.Reason
+				break
+			}
+		}
+		operation.Items = append(operation.Items, item)
+	}
+	store := history.Store{Directory: options.HistoryDirectory}
+	if err := store.Save(operation); err != nil {
+		return history.Store{}, history.Operation{}, fmt.Errorf("persist cleanup history before mutation: %w", err)
+	}
+	return store, operation, nil
+}
+
+func historyItemIndex(items []history.Item, path string) int {
+	for index, item := range items {
+		if item.Path == path {
+			return index
+		}
+	}
+	return -1
 }
 
 func (result *CleanResult) addIssue(candidate Candidate, issue CleanIssue) {

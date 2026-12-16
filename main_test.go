@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -1228,6 +1229,39 @@ func TestRun_CleanDryRun(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "Disk usage report") {
 		t.Fatalf("expected post-clean report, got: %s", stdout.String())
+	}
+}
+
+type historyIdentifierFailWriter struct{}
+
+func (historyIdentifierFailWriter) Write(value []byte) (int, error) {
+	if bytes.Contains(value, []byte("[HISTORY] Operation")) {
+		return 0, errors.New("history identifier write failed")
+	}
+	return len(value), nil
+}
+
+func TestRunCleanReportsHistoryIdentifierWriteFailure(t *testing.T) {
+	var stderr bytes.Buffer
+	code := Run([]string{"clean", "--root", t.TempDir(), "--yes"}, historyIdentifierFailWriter{}, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "writing cleanup history identifier") {
+		t.Fatalf("history writer failure = (%d, %q)", code, stderr.String())
+	}
+}
+
+func TestRunCleanFailsClosedWhenHistoryDirectoryIsUnavailable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows uses APPDATA")
+	}
+	t.Setenv("XDG_CONFIG_HOME", "relative")
+	for _, args := range [][]string{
+		{"clean", "--root", t.TempDir(), "--yes"},
+		{"clean", "--root", t.TempDir(), "--yes", "--anonymous"},
+	} {
+		var stderr bytes.Buffer
+		if code := Run(args, io.Discard, &stderr); code != 1 {
+			t.Fatalf("clean with unavailable history directory returned %d: %s", code, stderr.String())
+		}
 	}
 }
 
