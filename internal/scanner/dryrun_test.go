@@ -144,6 +144,7 @@ func TestDryRunWithRealScan(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "project")
 	mustMkdir(t, filepath.Join(repo, ".git"))
+	mustWriteFile(t, filepath.Join(repo, "package.json"), "{}")
 	mustMkdir(t, filepath.Join(repo, "node_modules", "pkg"))
 	mustWriteFile(t, filepath.Join(repo, "node_modules", "pkg", "bundle.js"), "a")
 

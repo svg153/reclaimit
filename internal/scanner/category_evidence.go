@@ -6,6 +6,11 @@ import (
 )
 
 func hasCategoryEvidence(path, category, root string) bool {
+	if category == "python-venv" {
+		if info, err := os.Stat(filepath.Join(path, "pyvenv.cfg")); err == nil && info.Mode().IsRegular() {
+			return true
+		}
+	}
 	markers := evidenceMarkers(category)
 	if len(markers) == 0 {
 		return true
@@ -26,6 +31,10 @@ func hasCategoryEvidence(path, category, root string) bool {
 
 func evidenceMarkers(category string) []string {
 	switch category {
+	case "node-modules":
+		return []string{"package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"}
+	case "python-venv":
+		return []string{"pyproject.toml", "requirements.txt", "Pipfile", "environment.yml"}
 	case "rust-target":
 		return []string{"Cargo.toml"}
 	case "js-build":

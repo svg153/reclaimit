@@ -17,6 +17,9 @@ func TestSelectionManifestImportReportsChangedCandidate(t *testing.T) {
 	if err := os.MkdirAll(candidate, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	file := filepath.Join(candidate, "package.json")
 	if err := os.WriteFile(file, []byte("original"), 0o644); err != nil {
 		t.Fatal(err)
@@ -52,6 +55,9 @@ func TestSelectionManifestImportReportsChangedCandidate(t *testing.T) {
 
 func TestCleanupPlanCLIRequiresReviewAndFailsClosed(t *testing.T) {
 	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	candidate := filepath.Join(root, "node_modules")
 	if err := os.MkdirAll(candidate, 0o755); err != nil {
 		t.Fatal(err)

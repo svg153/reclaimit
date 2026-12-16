@@ -64,6 +64,7 @@ func TestAnalyzeSkipsPermissionDeniedDir(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "project")
 	mustMkdir(t, filepath.Join(repo, ".git"))
+	mustWriteFile(t, filepath.Join(repo, "package.json"), "{}")
 	mustMkdir(t, filepath.Join(repo, "node_modules"))
 	mustWriteFile(t, filepath.Join(repo, "node_modules", "dep.js"), strings.Repeat("a", 2<<20))
 
@@ -91,6 +92,7 @@ func TestAnalyzeIgnoresSymlinks(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "project")
 	mustMkdir(t, filepath.Join(repo, ".git"))
+	mustWriteFile(t, filepath.Join(repo, "package.json"), "{}")
 	mustMkdir(t, filepath.Join(repo, "node_modules", "pkg"))
 	mustWriteFile(t, filepath.Join(repo, "node_modules", "pkg", "bundle.js"), strings.Repeat("a", 2<<20))
 
@@ -118,6 +120,7 @@ func TestExcludeGroupAndPathCombined(t *testing.T) {
 	repoC := filepath.Join(root, "repo-c")
 	for _, repo := range []string{repoA, repoB, repoC} {
 		mustMkdir(t, filepath.Join(repo, ".git"))
+		mustWriteFile(t, filepath.Join(repo, "package.json"), "{}")
 		mustMkdir(t, filepath.Join(repo, "node_modules"))
 		mustWriteFile(t, filepath.Join(repo, "node_modules", "dep.js"), strings.Repeat("x", 2<<20))
 	}
@@ -179,9 +182,10 @@ func TestAnalyzeInactiveProjectsAreReviewOnly(t *testing.T) {
 		mustMkdir(t, filepath.Join(project, ".git"))
 		mustWriteFile(t, filepath.Join(project, "go.mod"), "module example\n")
 		mustWriteFile(t, filepath.Join(project, "main.go"), "package main\n")
+		mustWriteFile(t, filepath.Join(project, "package.json"), "{}")
 		mustMkdir(t, filepath.Join(project, "node_modules"))
 		mustWriteFile(t, filepath.Join(project, "node_modules", "dep.js"), strings.Repeat("x", 1024))
-		for _, path := range []string{filepath.Join(project, ".git"), filepath.Join(project, "go.mod"), filepath.Join(project, "main.go"), filepath.Join(project, "node_modules"), filepath.Join(project, "node_modules", "dep.js")} {
+		for _, path := range []string{filepath.Join(project, ".git"), filepath.Join(project, "go.mod"), filepath.Join(project, "main.go"), filepath.Join(project, "package.json"), filepath.Join(project, "node_modules"), filepath.Join(project, "node_modules", "dep.js")} {
 			if err := os.Chtimes(path, old, old); err != nil {
 				t.Fatal(err)
 			}
@@ -194,7 +198,7 @@ func TestAnalyzeInactiveProjectsAreReviewOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(report.InactiveProjects) != 1 {
-			t.Fatalf("expected one inactive project, got %+v", report.InactiveProjects)
+			t.Fatalf("expected one inactive project, got %+v candidates=%+v", report.InactiveProjects, report.Candidates)
 		}
 		finding := report.InactiveProjects[0]
 		if finding.Path != project || !finding.ReviewOnly || finding.GeneratedCount != 1 || len(report.SelectedCandidates) != 1 {
