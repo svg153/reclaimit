@@ -88,10 +88,12 @@ func TestRenderSARIFOmitOutsideRootCandidate(t *testing.T) {
 
 func TestRenderSARIFOmitUnrepresentableCandidates(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "repo")
+	invalidUTF8Path := filepath.Join(root, string([]byte{0xff}))
 	output, doc := renderSARIFForTest(t, scanner.Report{Root: root, SelectedCandidates: []scanner.Candidate{
 		{CategoryKey: "missing-path"},
 		{Path: filepath.Join(root, "uncategorized")},
 		{CategoryKey: "root-path", Path: root},
+		{CategoryKey: "invalid-utf8", Path: invalidUTF8Path},
 	}})
 	if strings.Contains(output, "uncategorized") || len(doc.Runs) != 1 || len(doc.Runs[0].Results) != 0 {
 		t.Fatalf("unrepresentable candidates should be omitted: %s", output)
