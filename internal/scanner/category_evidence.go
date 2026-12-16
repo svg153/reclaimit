@@ -7,23 +7,23 @@ import (
 	"path/filepath"
 )
 
+func builtInRuleByID(id string) (Rule, bool) {
+	return ruleByID(builtInCatalogData, id)
+}
+
 func hasCategoryEvidence(ctx context.Context, path, category, root string) bool {
-	if category == "python-venv" {
-		if info, err := os.Stat(filepath.Join(path, "pyvenv.cfg")); err == nil && info.Mode().IsRegular() {
-			return hasUntrackedEvidence(ctx, path, filepath.Dir(path), root)
-		}
-	}
-	markers := evidenceMarkers(category)
-	if len(markers) == 0 {
+	rule, ok := builtInRuleByID(category)
+	if !ok || !ruleNeedsEvidence(rule.Evidence) {
 		return true
 	}
 	root = filepath.Clean(root)
+	childEvidence := evidenceGroupMatches(path, rule.Evidence.ChildAny, rule.Evidence.ChildAll, rule.Evidence.ChildNone)
+	if childEvidence && len(rule.Evidence.ChildAny)+len(rule.Evidence.ChildAll) > 0 {
+		return evidenceIsUntracked(ctx, path, filepath.Dir(path), root, rule.Evidence)
+	}
 	for directory := filepath.Dir(path); ; directory = filepath.Dir(directory) {
-		for _, marker := range markers {
-			info, err := os.Stat(filepath.Join(directory, marker))
-			if err == nil && info.Mode().IsRegular() {
-				return hasUntrackedEvidence(ctx, path, directory, root)
-			}
+		if evidenceGroupMatches(directory, rule.Evidence.ParentAny, rule.Evidence.ParentAll, rule.Evidence.ParentNone) && len(rule.Evidence.ParentAny)+len(rule.Evidence.ParentAll) > 0 {
+			return evidenceIsUntracked(ctx, path, directory, root, rule.Evidence)
 		}
 		if directory == root || filepath.Dir(directory) == directory {
 			return false
@@ -31,19 +31,51 @@ func hasCategoryEvidence(ctx context.Context, path, category, root string) bool 
 	}
 }
 
-func evidenceMarkers(category string) []string {
-	switch category {
-	case "node-modules":
-		return []string{"package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"}
-	case "python-venv":
-		return []string{"pyproject.toml", "requirements.txt", "Pipfile", "environment.yml"}
-	case "rust-target":
-		return []string{"Cargo.toml"}
-	case "js-build":
-		return []string{"package.json", "go.mod", "pyproject.toml", "pom.xml", "build.gradle", "build.gradle.kts", "Makefile", "CMakeLists.txt"}
-	default:
-		return nil
+func categoryRequiresEvidence(category string) bool {
+	rule, ok := builtInRuleByID(category)
+	return ok && ruleNeedsEvidence(rule.Evidence)
+}
+
+func ruleNeedsEvidence(evidence RuleEvidence) bool {
+	return len(evidence.ParentAny)+len(evidence.ParentAll)+len(evidence.ChildAny)+len(evidence.ChildAll) > 0
+}
+
+func evidenceGroupMatches(directory string, any, all, none []string) bool {
+	for _, marker := range none {
+		if regularFileExists(filepath.Join(directory, marker)) {
+			return false
+		}
 	}
+	if len(any) > 0 {
+		found := false
+		for _, marker := range any {
+			if regularFileExists(filepath.Join(directory, marker)) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	for _, marker := range all {
+		if !regularFileExists(filepath.Join(directory, marker)) {
+			return false
+		}
+	}
+	return len(any)+len(all) > 0
+}
+
+func regularFileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func evidenceIsUntracked(ctx context.Context, path, projectDir, root string, evidence RuleEvidence) bool {
+	if evidence.RequireUntracked || evidence.ExcludeIgnored {
+		return hasUntrackedEvidence(ctx, path, projectDir, root)
+	}
+	return true
 }
 
 // hasUntrackedEvidence excludes paths already tracked or ignored by a Git repository.

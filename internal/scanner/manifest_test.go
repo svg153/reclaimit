@@ -39,7 +39,7 @@ func TestCleanupPlanRoundTripAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.Action != "delete" || plan.SchemaVersion != CleanupPlanSchemaVersion || len(plan.Candidates) != 1 {
+	if plan.Action != "delete" || plan.SchemaVersion != CleanupPlanSchemaVersion || plan.RuleCatalogVersion != RuleCatalogVersion || len(plan.Candidates) != 1 {
 		t.Fatalf("unexpected cleanup plan: %+v", plan)
 	}
 	selected, mismatches, err := ValidateCleanupPlan(plan, root, []Candidate{candidate})
@@ -79,10 +79,12 @@ func TestCleanupPlanReportsWriteAndEncodeErrors(t *testing.T) {
 func TestReadCleanupPlanRejectsInvalidFiles(t *testing.T) {
 	root := t.TempDir()
 	for name, content := range map[string]string{
-		"invalid-json": `{`,
-		"bad-schema":   `{"schema_version":2,"root":"/tmp","action":"delete"}`,
-		"bad-action":   `{"schema_version":1,"root":"/tmp","action":"inspect"}`,
-		"missing-root": `{"schema_version":1,"action":"delete"}`,
+		"invalid-json":    `{`,
+		"old-schema":      `{"schema_version":1,"root":"/tmp","action":"delete"}`,
+		"bad-schema":      `{"schema_version":3,"root":"/tmp","action":"delete"}`,
+		"bad-action":      `{"schema_version":2,"rule_catalog_version":1,"root":"/tmp","action":"inspect"}`,
+		"missing-root":    `{"schema_version":2,"rule_catalog_version":1,"action":"delete"}`,
+		"missing-catalog": `{"schema_version":2,"root":"/tmp","action":"delete"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(root, name+".json")
@@ -110,6 +112,11 @@ func TestValidateCleanupPlanRejectsInvalidValues(t *testing.T) {
 		t.Fatalf("expected schema error, got %v", err)
 	}
 	plan.SchemaVersion = CleanupPlanSchemaVersion
+	plan.RuleCatalogVersion = RuleCatalogVersion + 1
+	if _, _, err := ValidateCleanupPlan(plan, root, nil); err == nil || !strings.Contains(err.Error(), "rule catalog version") {
+		t.Fatalf("expected catalog version error, got %v", err)
+	}
+	plan.RuleCatalogVersion = RuleCatalogVersion
 	plan.Action = "inspect"
 	if _, _, err := ValidateCleanupPlan(plan, root, nil); err == nil || !strings.Contains(err.Error(), "unsupported cleanup plan action") {
 		t.Fatalf("expected action error, got %v", err)

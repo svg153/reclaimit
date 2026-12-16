@@ -64,6 +64,7 @@ type InactiveProject struct {
 
 type Report struct {
 	Anonymous                 bool
+	RuleCatalogVersion        int
 	Command                   string
 	Root                      string
 	TotalBytes                int64

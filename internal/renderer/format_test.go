@@ -180,6 +180,9 @@ func TestRenderJSON(t *testing.T) {
 	if !strings.Contains(output, `"schema_version": 1`) {
 		t.Error("expected versioned JSON schema")
 	}
+	if !strings.Contains(output, `"rule_catalog_version": 1`) {
+		t.Error("expected embedded rule catalog version")
+	}
 	if !strings.Contains(output, "node_modules") {
 		t.Error("expected node_modules in JSON")
 	}

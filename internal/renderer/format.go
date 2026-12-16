@@ -274,6 +274,7 @@ func humanizeBytes(size int64) string {
 
 type jsonReport struct {
 	SchemaVersion             int                         `json:"schema_version"`
+	RuleCatalogVersion        int                         `json:"rule_catalog_version"`
 	Root                      string                      `json:"root"`
 	TotalBytes                int64                       `json:"total_bytes"`
 	FilesystemBytes           int64                       `json:"filesystem_bytes"`
@@ -318,6 +319,10 @@ type jsonCandidate struct {
 }
 
 func renderJSON(report scanner.Report) string {
+	catalogVersion := report.RuleCatalogVersion
+	if catalogVersion == 0 {
+		catalogVersion = scanner.RuleCatalogVersion
+	}
 	jc := func(c scanner.Candidate) jsonCandidate {
 		return jsonCandidate{
 			Category:    c.Category,
@@ -334,6 +339,7 @@ func renderJSON(report scanner.Report) string {
 	}
 	jr := jsonReport{
 		SchemaVersion:             1,
+		RuleCatalogVersion:        catalogVersion,
 		Root:                      report.Root,
 		TotalBytes:                report.TotalBytes,
 		FilesystemBytes:           report.FilesystemBytes,
