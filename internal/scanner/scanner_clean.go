@@ -330,7 +330,7 @@ func verifyCandidateAtRoot(candidate Candidate, root string) (int64, os.FileInfo
 	if issue := validateCandidateScope(candidate, root); issue != nil {
 		return 0, nil, issue
 	}
-	if root != "" && len(evidenceMarkers(candidate.CategoryKey)) > 0 && !hasCategoryEvidence(context.Background(), candidate.Path, candidate.CategoryKey, root) {
+	if root != "" && categoryRequiresEvidence(candidate.CategoryKey) && !hasCategoryEvidence(context.Background(), candidate.Path, candidate.CategoryKey, root) {
 		return 0, nil, &CleanIssue{Status: "skipped", Reason: "project or Git evidence changed since selection", Bytes: candidate.Bytes}
 	}
 	return verifyCandidateContents(candidate)

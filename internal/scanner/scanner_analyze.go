@@ -134,8 +134,9 @@ func AnalyzeWithContext(ctx context.Context, command string, opts AnalyzeOptions
 
 	started := time.Now()
 	report := Report{
-		Command: command,
-		Root:    opts.Root,
+		Command:            command,
+		Root:               opts.Root,
+		RuleCatalogVersion: RuleCatalogVersion,
 	}
 	filesystemBytes, freeBytes, availableBytes := filesystem.FilesystemUsage(opts.Root)
 	report.FilesystemBytes = filesystemBytes

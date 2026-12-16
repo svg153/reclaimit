@@ -73,6 +73,9 @@ func TestExcludeGroupSkipsNestedCandidates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Analyze returned error: %v", err)
 	}
+	if report.RuleCatalogVersion != RuleCatalogVersion {
+		t.Fatalf("report catalog version = %d, want %d", report.RuleCatalogVersion, RuleCatalogVersion)
+	}
 
 	if len(report.Candidates) != 1 {
 		t.Fatalf("expected one detected candidate, got %d", len(report.Candidates))

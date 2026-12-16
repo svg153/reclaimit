@@ -15,6 +15,25 @@ Every category must document:
 | Never delete | User data, source files, credentials, lockfiles, or tool state that is not disposable. |
 | Fixtures | Positive and negative examples on supported operating systems. |
 
+## Versioned rule catalog
+
+The built-in catalog is compiled into reclaimit as typed rule data and has a
+version independent of the JSON report schema. Rules describe exact artifact
+names, exact OS paths or path suffixes, evidence markers, Git tracking and
+ignore requirements, regeneration cost, risk, regeneration guidance, and
+provenance. Matchers are literal; glob patterns and executable providers are
+not part of the schema. Rule validation rejects malformed or duplicate IDs,
+unsafe names and paths, unsupported glob matchers, invalid metadata, and any
+risk value below the immutable safety floor.
+
+Existing category IDs and their supported fixtures remain stable during
+migration. Catalog version is included in JSON reports and reviewable cleanup
+plans. Cleanup plan schema version 2 records the catalog version; version 1
+plans are rejected and must be regenerated from a fresh scan. Selection
+manifests retain their own schema and are revalidated against the current scan
+before use. Regeneration guidance is descriptive metadata and is never run by
+reclaimit.
+
 ### Risk levels
 
 - low: an exact, tool-owned disposable cache with strong evidence. It can appear in normal analysis.

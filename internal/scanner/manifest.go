@@ -11,7 +11,7 @@ import (
 )
 
 const SelectionManifestSchemaVersion = 1
-const CleanupPlanSchemaVersion = 1
+const CleanupPlanSchemaVersion = 2
 
 var marshalSelectionManifest = json.MarshalIndent
 
@@ -48,11 +48,12 @@ type SelectionMismatch struct {
 // later clean command may remove. It is deliberately separate from a report
 // so applying it cannot be implicit.
 type CleanupPlan struct {
-	SchemaVersion int                 `json:"schema_version"`
-	Root          string              `json:"root"`
-	CreatedAt     time.Time           `json:"created_at"`
-	Action        string              `json:"action"`
-	Candidates    []ManifestCandidate `json:"candidates"`
+	SchemaVersion      int                 `json:"schema_version"`
+	RuleCatalogVersion int                 `json:"rule_catalog_version"`
+	Root               string              `json:"root"`
+	CreatedAt          time.Time           `json:"created_at"`
+	Action             string              `json:"action"`
+	Candidates         []ManifestCandidate `json:"candidates"`
 }
 
 func WriteSelectionManifest(path string, root string, candidates []Candidate, exclusions SelectionExclusions) error {
@@ -115,6 +116,9 @@ func ReadCleanupPlan(path string) (CleanupPlan, error) {
 	if plan.SchemaVersion != CleanupPlanSchemaVersion {
 		return CleanupPlan{}, fmt.Errorf("unsupported cleanup plan schema version %d", plan.SchemaVersion)
 	}
+	if plan.RuleCatalogVersion != RuleCatalogVersion {
+		return CleanupPlan{}, fmt.Errorf("unsupported cleanup plan rule catalog version %d", plan.RuleCatalogVersion)
+	}
 	if plan.Action != "delete" {
 		return CleanupPlan{}, fmt.Errorf("unsupported cleanup plan action %q", plan.Action)
 	}
@@ -130,17 +134,21 @@ func NewCleanupPlan(root string, candidates []Candidate) (CleanupPlan, error) {
 		return CleanupPlan{}, err
 	}
 	return CleanupPlan{
-		SchemaVersion: CleanupPlanSchemaVersion,
-		Root:          manifest.Root,
-		CreatedAt:     manifest.CreatedAt,
-		Action:        "delete",
-		Candidates:    manifest.Candidates,
+		SchemaVersion:      CleanupPlanSchemaVersion,
+		RuleCatalogVersion: RuleCatalogVersion,
+		Root:               manifest.Root,
+		CreatedAt:          manifest.CreatedAt,
+		Action:             "delete",
+		Candidates:         manifest.Candidates,
 	}, nil
 }
 
 func ValidateCleanupPlan(plan CleanupPlan, root string, current []Candidate) ([]Candidate, []SelectionMismatch, error) {
 	if plan.SchemaVersion != CleanupPlanSchemaVersion {
 		return nil, nil, fmt.Errorf("unsupported cleanup plan schema version %d", plan.SchemaVersion)
+	}
+	if plan.RuleCatalogVersion != RuleCatalogVersion {
+		return nil, nil, fmt.Errorf("unsupported cleanup plan rule catalog version %d", plan.RuleCatalogVersion)
 	}
 	if plan.Action != "delete" {
 		return nil, nil, fmt.Errorf("unsupported cleanup plan action %q", plan.Action)
