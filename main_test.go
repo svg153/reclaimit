@@ -65,6 +65,35 @@ func TestRun_HelpTopic(t *testing.T) {
 	}
 }
 
+func TestRun_RulesValidate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rules.json")
+	content := `{"version":1,"rules":[{"id":"team-cache","display":"Team cache","description":"Tool cache","safety_note":"Review before removal","risk_level":"review","cost":"medium","regeneration":"Recreated by the tool","provenance":"local pack","match":{"directory_names":["tool-cache"]},"evidence":{"parent_any":["package.json"]}}]}`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"rules", "validate", "--rules-file", path}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run() code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "rule pack valid") || stderr.Len() != 0 {
+		t.Fatalf("unexpected output: stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+}
+
+func TestRun_RulesValidateRejectsInvalidPack(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rules.json")
+	if err := os.WriteFile(path, []byte(`{"version":99,"rules":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"rules", "validate", "--rules-file", path}, &stdout, &stderr); code != 1 {
+		t.Fatalf("Run() code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr.String(), "unsupported user rule pack version") {
+		t.Fatalf("unexpected error: %q", stderr.String())
+	}
+}
+
 func TestRun_Doctor(t *testing.T) {
 	old := Version
 	Version = "1.2.3"

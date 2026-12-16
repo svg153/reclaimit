@@ -47,6 +47,15 @@ func TestUsageText_DiffTopic(t *testing.T) {
 	}
 }
 
+func TestUsageText_RulesValidateTopic(t *testing.T) {
+	text := UsageText("rules-validate")
+	for _, want := range []string{"rules validate", "--rules-file", "without network access"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("expected rules help to contain %q, got:\n%s", want, text)
+		}
+	}
+}
+
 func TestUsageText_TrimsWhitespace(t *testing.T) {
 	text := UsageText("  analyze  ")
 	if !strings.Contains(text, "reclaimit analyze") {
