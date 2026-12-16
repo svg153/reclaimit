@@ -599,6 +599,43 @@ func TestCleanRevalidatesIgnoreStateBeforeQuarantine(t *testing.T) {
 	}
 }
 
+func TestCleanRevalidatesProjectMarkerBeforeQuarantine(t *testing.T) {
+	root := t.TempDir()
+	marker := filepath.Join(root, "Cargo.toml")
+	if err := os.WriteFile(marker, []byte("[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	artifact := filepath.Join(root, "target")
+	file := filepath.Join(artifact, "object.o")
+	if err := os.Mkdir(artifact, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("object"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	operations := defaultCleanOperations
+	operations.mkdirTemp = func(parent, pattern string) (string, error) {
+		path, err := os.MkdirTemp(parent, pattern)
+		if err != nil {
+			return "", err
+		}
+		if err := os.Remove(marker); err != nil {
+			return "", err
+		}
+		return path, nil
+	}
+	result, err := cleanWithOperations([]Candidate{{Path: artifact, CategoryKey: "rust-target", Bytes: 6, IsDir: true}}, CleanOptions{Root: root}, operations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.DeletedCandidates != 0 || result.SkippedCandidates != 1 {
+		t.Fatalf("changed project marker was not rejected before quarantine: %#v", result)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatalf("artifact changed after project marker removal: %v", err)
+	}
+}
+
 func TestCleanProtectsFilesystemRootsAndEmptyPaths(t *testing.T) {
 	for _, path := range []string{"", ".", string(filepath.Separator)} {
 		_, _, issue := verifyCandidate(Candidate{Path: path})
