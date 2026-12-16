@@ -1703,3 +1703,149 @@ func TestRunHistoryUnavailableAndNotFoundErrors(t *testing.T) {
 		t.Fatalf("anonymous missing record code=%d err=%q", code, stderr.String())
 	}
 }
+
+func newHistoryRestoreFixture(t *testing.T) (history.Operation, string) {
+	t.Helper()
+	configRoot := t.TempDir()
+	if runtime.GOOS == "windows" {
+		t.Setenv("AppData", configRoot)
+	} else {
+		t.Setenv("XDG_CONFIG_HOME", configRoot)
+	}
+	root := filepath.Join(t.TempDir(), "approved-root")
+	source := filepath.Join(root, ".quarantine", "candidate")
+	if err := os.MkdirAll(source, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "data.txt"), []byte("recoverable data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	operation, err := history.NewOperation(root, "", "cli", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	operation.Status = history.StatusInterrupted
+	operation.Items = []history.Item{{
+		ID:             "item-restore",
+		Path:           filepath.Join(root, "cache"),
+		QuarantinePath: source,
+		Status:         history.StatusQuarantined,
+		Bytes:          16,
+		Measured:       true,
+	}}
+	directory, err := history.DefaultDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (history.Store{Directory: directory}).Save(operation); err != nil {
+		t.Fatal(err)
+	}
+	return operation, source
+}
+
+func TestRunHistoryRestoreMovesSelectedQuarantine(t *testing.T) {
+	operation, source := newHistoryRestoreFixture(t)
+	destination := filepath.Join(operation.Root, "restored")
+	args := []string{"history", "restore", "--id", operation.ID, "--item-id", "item-restore", "--destination", destination}
+	var stderr bytes.Buffer
+	if code := Run(args, io.Discard, &stderr); code != 0 {
+		t.Fatalf("restore returned %d: %s", code, stderr.String())
+	}
+	if data, err := os.ReadFile(filepath.Join(destination, "data.txt")); err != nil || string(data) != "recoverable data" {
+		t.Fatalf("restored data = %q, err=%v", data, err)
+	}
+	if _, err := os.Lstat(source); !os.IsNotExist(err) {
+		t.Fatalf("quarantine source remains: %v", err)
+	}
+	if code := Run(args, io.Discard, &stderr); code == 0 {
+		t.Fatal("restoring the same item twice unexpectedly succeeded")
+	}
+}
+
+func TestRunHistoryRestoreRejectsUnsafeDestinations(t *testing.T) {
+	for _, kind := range []string{"existing", "outside", "symlink", "relative", "missing-item", "missing-operation", "missing-source", "missing-root"} {
+		t.Run(kind, func(t *testing.T) {
+			operation, source := newHistoryRestoreFixture(t)
+			destination := filepath.Join(operation.Root, "target")
+			itemID, operationID := "item-restore", operation.ID
+			switch kind {
+			case "relative":
+				destination = "relative-target"
+			case "missing-item":
+				itemID = "missing"
+			case "missing-operation":
+				operationID = "missing"
+			case "missing-source":
+				operation.Items[0].QuarantinePath = filepath.Join(operation.Root, ".quarantine", "missing")
+				directory, _ := history.DefaultDirectory()
+				if err := (history.Store{Directory: directory}).Save(operation); err != nil {
+					t.Fatal(err)
+				}
+			case "missing-root":
+				operation.Root = filepath.Join(operation.Root, "gone")
+				directory, _ := history.DefaultDirectory()
+				if err := (history.Store{Directory: directory}).Save(operation); err != nil {
+					t.Fatal(err)
+				}
+			case "existing":
+				if err := os.Mkdir(destination, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(destination, "keep"), []byte("keep"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case "outside":
+				destination = filepath.Join(t.TempDir(), "outside")
+			case "symlink":
+				link := filepath.Join(operation.Root, "escape")
+				if err := os.Symlink(t.TempDir(), link); err != nil {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+				destination = filepath.Join(link, "target")
+			}
+			args := []string{"history", "restore", "--id", operationID, "--item-id", itemID, "--destination", destination}
+			if code := Run(args, io.Discard, io.Discard); code == 0 {
+				t.Fatal("unsafe restore destination unexpectedly succeeded")
+			}
+			if _, err := os.Stat(filepath.Join(source, "data.txt")); err != nil {
+				t.Fatalf("failed restore removed quarantine data: %v", err)
+			}
+			if kind == "existing" {
+				data, err := os.ReadFile(filepath.Join(destination, "keep"))
+				if err != nil || string(data) != "keep" {
+					t.Fatalf("existing destination changed: data=%q err=%v", data, err)
+				}
+			}
+		})
+	}
+}
+
+func TestHistoryRestoreAnonymousOutputAndWriterFailure(t *testing.T) {
+	operation, _ := newHistoryRestoreFixture(t)
+	destination := filepath.Join(operation.Root, "anonymous-copy")
+	args := []string{"history", "restore", "--id", operation.ID, "--item-id", "item-restore", "--destination", destination, "--anonymous"}
+	var stdout, stderr bytes.Buffer
+	if code := Run(args, &stdout, &stderr); code != 0 ||
+		strings.Contains(stdout.String(), operation.Root) || strings.Contains(stdout.String(), "item-restore") {
+		t.Fatalf("anonymous restore code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+
+	operation, _ = newHistoryRestoreFixture(t)
+	destination = filepath.Join(operation.Root, "writer-copy")
+	args = []string{"history", "restore", "--id", operation.ID, "--item-id", "item-restore", "--destination", destination}
+	if code := Run(args, failingWriter{}, &stderr); code != 1 {
+		t.Fatalf("restore writer failure code=%d", code)
+	}
+}
+
+func TestRunHistoryRestoreAnonymousErrorsHidePaths(t *testing.T) {
+	operation, _ := newHistoryRestoreFixture(t)
+	outside := filepath.Join(t.TempDir(), "outside")
+	args := []string{"history", "restore", "--id", operation.ID, "--item-id", "missing", "--destination", outside, "--anonymous"}
+	var stderr bytes.Buffer
+	if code := Run(args, io.Discard, &stderr); code != 1 ||
+		stderr.String() != "error: cleanup history unavailable\n" ||
+		strings.Contains(stderr.String(), operation.Root) {
+		t.Fatalf("anonymous restore error code=%d err=%q", code, stderr.String())
+	}
+}

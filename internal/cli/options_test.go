@@ -615,9 +615,13 @@ func TestParseHistoryCommandsAndHelp(t *testing.T) {
 	}{
 		{"list", "history list", "history-list", "", false},
 		{"show", "history show --id abc-123", "history-show", "", false},
+		{"restore", "history restore --id op --item-id item --destination /tmp/dest", "history-restore", "", false},
+		{"restore requires fields", "history restore --id op", "", "", true},
+		{"restore help", "history restore --help", "help", "history-restore", false},
 		{"show requires id", "history show", "", "", true},
 		{"list rejects id", "history list --id abc", "", "", true},
 		{"reject markdown", "history list --format markdown", "", "", true},
+		{"restore rejects json", "history restore --id op --item-id item --destination /tmp/dest --format json", "", "", true},
 		{"missing subcommand", "history", "", "", true},
 		{"unknown subcommand", "history delete", "", "", true},
 		{"help topic", "help history", "help", "history", false},
@@ -648,7 +652,7 @@ func TestHistoryUsageTopics(t *testing.T) {
 	usage := UsageText("history")
 	if !strings.Contains(usage, "reclaimit history list") ||
 		!strings.Contains(usage, "reclaimit history show --id ID") ||
-		!strings.Contains(usage, "--anonymous") {
+		!strings.Contains(usage, "--anonymous") || !strings.Contains(usage, "history restore") {
 		t.Fatalf("history usage is incomplete: %s", usage)
 	}
 }

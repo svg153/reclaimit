@@ -26,13 +26,14 @@ Commands:
 Use "reclaimit <command> --help" for more information about a command.
 `
 	}
-	if topic == "history" || topic == "history-list" || topic == "history-show" {
+	if topic == "history" || topic == "history-list" || topic == "history-show" || topic == "history-restore" {
 		return `Usage:
   reclaimit history list [--format plain|json]
   reclaimit history show --id ID [--format plain|json] [--anonymous]
+  reclaimit history restore --id ID --item-id ITEM --destination PATH [--anonymous]
 
 Lists local cleanup operation metadata. Show reads the private cleanup journal;
---anonymous omits roots, candidate and quarantine paths, and diagnostic text.
+--anonymous omits roots, candidate and quarantine paths, and diagnostic text. Restore accepts only a missing destination under the recorded root.
 `
 	}
 	if topic == "diff" {

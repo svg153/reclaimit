@@ -29,6 +29,7 @@ const (
 	StatusQuarantined = "quarantined"
 	StatusDeleted     = "deleted"
 	StatusSkipped     = "skipped"
+	StatusRestored    = "restored"
 )
 
 var historyRandomRead = rand.Read
@@ -52,6 +53,7 @@ type Operation struct {
 type Item struct {
 	ID             string `json:"id"`
 	Path           string `json:"path"`
+	RestoredPath   string `json:"restored_path,omitempty"`
 	QuarantinePath string `json:"quarantine_path,omitempty"`
 	Status         string `json:"status"`
 	Bytes          int64  `json:"bytes"`

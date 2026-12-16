@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -95,6 +96,9 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			return exitf(stderr, "error: %v\n", err)
 		}
 		return writeRuleOutput(stdout, stderr, cfg.OutFile, output, cfg.Anonymous)
+	}
+	if cfg.Command == "history-restore" {
+		return runHistoryRestore(cfg, stdout, stderr)
 	}
 	if cfg.Command == "history-list" || cfg.Command == "history-show" {
 		return runHistoryCommand(cfg, stdout, stderr)
@@ -593,7 +597,6 @@ type historyListEntry struct {
 }
 
 type anonymousHistoryItem struct {
-	ID       string `json:"id"`
 	Status   string `json:"status"`
 	Bytes    int64  `json:"bytes"`
 	Measured bool   `json:"measured"`
@@ -675,7 +678,7 @@ func runHistoryCommand(cfg cli.Options, stdout, stderr io.Writer) int {
 			}
 			for _, item := range operation.Items {
 				redacted.Items = append(redacted.Items, anonymousHistoryItem{
-					ID: item.ID, Status: item.Status, Bytes: item.Bytes, Measured: item.Measured,
+					Status: item.Status, Bytes: item.Bytes, Measured: item.Measured,
 				})
 			}
 			data, err = json.Marshal(redacted)
@@ -692,7 +695,7 @@ func runHistoryCommand(cfg cli.Options, stdout, stderr io.Writer) int {
 			operation.ID, operation.Status,
 			operation.StartedAt.Format(time.RFC3339), operation.UpdatedAt.Format(time.RFC3339))
 		for _, item := range operation.Items {
-			fmt.Fprintf(&builder, "  %s  %s  %d bytes\n", item.ID, item.Status, item.Bytes)
+			fmt.Fprintf(&builder, "  %s  %d bytes\n", item.Status, item.Bytes)
 		}
 		output = builder.String()
 	} else {
@@ -716,6 +719,142 @@ func runHistoryCommand(cfg cli.Options, stdout, stderr io.Writer) int {
 	}
 	if err := writeString(stdout, output); err != nil {
 		return exitf(stderr, "error: writing cleanup history record\n")
+	}
+	return 0
+}
+
+func restoreHistoryItem(store history.Store, operationID, itemID, destination string) error {
+	operation, err := store.Load(operationID)
+	if err != nil {
+		return err
+	}
+	index := -1
+	for i, item := range operation.Items {
+		if item.ID == itemID {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return fmt.Errorf("cleanup history item not found")
+	}
+	item := operation.Items[index]
+	if item.Status != history.StatusQuarantined || item.QuarantinePath == "" {
+		return fmt.Errorf("cleanup history item is not available in quarantine")
+	}
+	root, err := filepath.Abs(operation.Root)
+	if err != nil {
+		return fmt.Errorf("resolve approved root: %w", err)
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return fmt.Errorf("resolve approved root: %w", err)
+	}
+	if info, err := os.Stat(root); err != nil || !info.IsDir() {
+		return fmt.Errorf("approved root is not an accessible directory")
+	}
+	source, sourceInfo, err := validateRestorePath(root, item.QuarantinePath, false)
+	if err != nil {
+		return fmt.Errorf("validate quarantine source: %w", err)
+	}
+	target, _, err := validateRestorePath(root, destination, true)
+	if err != nil {
+		return fmt.Errorf("validate restore destination: %w", err)
+	}
+	currentInfo, err := os.Lstat(source)
+	if err != nil || !os.SameFile(sourceInfo, currentInfo) {
+		return fmt.Errorf("quarantine source changed before restore")
+	}
+	if err := renameNoReplace(source, target); err != nil {
+		return fmt.Errorf("restore without overwriting destination: %w", err)
+	}
+	operation.Items[index].Status = history.StatusRestored
+	operation.Items[index].RestoredPath = target
+	if err := store.Save(operation); err != nil {
+		return fmt.Errorf("data restored but cleanup history update failed: %w", err)
+	}
+	return nil
+}
+
+func validateRestorePath(root, path string, destination bool) (string, os.FileInfo, error) {
+	if strings.TrimSpace(path) == "" || !filepath.IsAbs(path) {
+		return "", nil, fmt.Errorf("restore paths must be nonempty and absolute")
+	}
+	absolute := filepath.Clean(path)
+	if err := restorePathWithin(root, absolute); err != nil || absolute == root {
+		return "", nil, fmt.Errorf("path is outside the approved root")
+	}
+	if err := checkRestoreDirectories(root, filepath.Dir(absolute)); err != nil {
+		return "", nil, err
+	}
+	info, err := os.Lstat(absolute)
+	if destination {
+		if err == nil {
+			return "", nil, fmt.Errorf("restore destination already exists")
+		}
+		if !os.IsNotExist(err) {
+			return "", nil, fmt.Errorf("restore destination cannot be inspected")
+		}
+		return absolute, nil, nil
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("quarantine source is unavailable")
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() && !info.IsDir() || historyReparsePoint(absolute) {
+		return "", nil, fmt.Errorf("quarantine source is not a regular file or directory")
+	}
+	return absolute, info, nil
+}
+
+func checkRestoreDirectories(root, directory string) error {
+	directory = filepath.Clean(directory)
+	if directory == root {
+		return nil
+	}
+	if err := restorePathWithin(root, directory); err != nil {
+		return fmt.Errorf("path parent is outside the approved root")
+	}
+	relative, err := filepath.Rel(root, directory)
+	if err != nil {
+		return fmt.Errorf("resolve path parent")
+	}
+	current := root
+	for _, part := range strings.Split(relative, string(os.PathSeparator)) {
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || historyReparsePoint(current) {
+			return fmt.Errorf("path parent is missing, redirected, or not a directory")
+		}
+	}
+	return nil
+}
+
+func restorePathWithin(root, path string) error {
+	relative, err := filepath.Rel(root, filepath.Clean(path))
+	if err != nil || relative == "." || relative == ".." ||
+		strings.HasPrefix(relative, ".."+string(os.PathSeparator)) || filepath.IsAbs(relative) {
+		return fmt.Errorf("path is outside the approved root")
+	}
+	return nil
+}
+
+func runHistoryRestore(cfg cli.Options, stdout, stderr io.Writer) int {
+	directory, err := history.DefaultDirectory()
+	if err != nil {
+		return historyError(stderr, cfg.Anonymous, err)
+	}
+	err = restoreHistoryItem(history.Store{Directory: directory}, cfg.HistoryID, cfg.HistoryItemID, cfg.Destination)
+	if err != nil {
+		return historyError(stderr, cfg.Anonymous, err)
+	}
+	if cfg.Anonymous {
+		if err := writeString(stdout, "Restore completed; local paths and item identifiers redacted.\n"); err != nil {
+			return exitf(stderr, "error: writing cleanup history result\n")
+		}
+		return 0
+	}
+	if err := writef(stdout, "Restored item %s to %s.\n", cfg.HistoryItemID, cfg.Destination); err != nil {
+		return exitf(stderr, "error: writing cleanup history result\n")
 	}
 	return 0
 }
