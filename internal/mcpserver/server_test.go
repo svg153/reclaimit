@@ -276,3 +276,150 @@ func TestResponseSizeIsBounded(t *testing.T) {
 		t.Fatalf("oversized response error = %v, want generic refusal", err)
 	}
 }
+
+
+func TestServerProtocolInspectAndExplainConfinePaths(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module fixture\\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	build := filepath.Join(root, "build")
+	if err := os.Mkdir(build, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(build, "sentinel.txt")
+	if err := os.WriteFile(sentinel, []byte("unchanged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	outside := t.TempDir()
+	outsideBuild := filepath.Join(outside, "build")
+	if err := os.Mkdir(outsideBuild, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outsideBuild, "sentinel.txt"), []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symlinkPath := filepath.Join(root, "escape")
+	symlinkAvailable := os.Symlink(outside, symlinkPath) == nil
+
+	rootEntries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootNames := make([]string, 0, len(rootEntries))
+	for _, entry := range rootEntries {
+		rootNames = append(rootNames, entry.Name())
+	}
+	sort.Strings(rootNames)
+
+	server, err := NewServer(root)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	serverSession, err := server.Connect(context.Background(), serverTransport, nil)
+	if err != nil {
+		t.Fatalf("connect server: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := serverSession.Close(); err != nil {
+			t.Errorf("close server session: %v", err)
+		}
+	})
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "test"}, nil)
+	clientSession, err := client.Connect(context.Background(), clientTransport, nil)
+	if err != nil {
+		t.Fatalf("initialize client: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := clientSession.Close(); err != nil {
+			t.Errorf("close client session: %v", err)
+		}
+	})
+
+	tools, err := clientSession.ListTools(context.Background(), &mcp.ListToolsParams{})
+	if err != nil {
+		t.Fatalf("list tools: %v", err)
+	}
+	names := make([]string, 0, len(tools.Tools))
+	for _, tool := range tools.Tools {
+		names = append(names, tool.Name)
+	}
+	sort.Strings(names)
+	if !reflect.DeepEqual(names, []string{"explain", "inspect", "list", "overview"}) {
+		t.Errorf("tools = %v, want overview, list, inspect, explain", names)
+	}
+
+	for _, name := range []string{"inspect", "explain"} {
+		result, err := clientSession.CallTool(context.Background(), &mcp.CallToolParams{
+			Name: name, Arguments: map[string]any{"path": "build"},
+		})
+		if err != nil || result == nil || result.IsError || result.StructuredContent == nil {
+			t.Errorf("%s result=%v err=%v, want successful structured response for a relative path", name, result, err)
+			continue
+		}
+		wire, marshalErr := json.Marshal(result)
+		if marshalErr != nil || strings.Contains(string(wire), root) || strings.Contains(string(wire), outside) {
+			t.Errorf("%s response exposes an absolute path: err=%v", name, marshalErr)
+		}
+	}
+
+	outsideRelative, err := filepath.Rel(root, outsideBuild)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsafePaths := []string{
+		outsideRelative,
+		outsideBuild,
+	}
+	if symlinkAvailable {
+		unsafePaths = append(unsafePaths, filepath.Join("escape", "build"))
+	}
+	for _, name := range []string{"inspect", "explain"} {
+		for _, path := range unsafePaths {
+			result, callErr := clientSession.CallTool(context.Background(), &mcp.CallToolParams{
+				Name: name, Arguments: map[string]any{"path": path},
+			})
+			rejected := callErr != nil || (result != nil && result.IsError)
+			if !rejected && result != nil && result.StructuredContent != nil {
+				encoded, err := json.Marshal(result.StructuredContent)
+				rejected = err == nil && (strings.Contains(string(encoded), `"outcome":"excluded"`) ||
+					strings.Contains(string(encoded), `"reason":"unsafe-path-scope"`))
+			}
+			if !rejected {
+				t.Errorf("%s accepted unsafe path %q: result=%v err=%v", name, path, result, callErr)
+			}
+			if result != nil {
+				wire, err := json.Marshal(result)
+				if err != nil || strings.Contains(string(wire), root) || strings.Contains(string(wire), outside) {
+					t.Errorf("%s refusal for %q exposes an absolute path: marshal error=%v", name, path, err)
+				}
+			}
+			if callErr != nil && (strings.Contains(callErr.Error(), root) || strings.Contains(callErr.Error(), outside)) {
+				t.Errorf("%s error for %q exposes an absolute path: %v", name, path, callErr)
+			}
+		}
+	}
+
+	data, err := os.ReadFile(sentinel)
+	if err != nil || string(data) != "unchanged" {
+		t.Errorf("inspect/explain changed in-root sentinel: contents=%q err=%v", data, err)
+	}
+	outsideData, err := os.ReadFile(filepath.Join(outsideBuild, "sentinel.txt"))
+	if err != nil || string(outsideData) != "outside" {
+		t.Errorf("inspect/explain changed outside sentinel: contents=%q err=%v", outsideData, err)
+	}
+	afterEntries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterNames := make([]string, 0, len(afterEntries))
+	for _, entry := range afterEntries {
+		afterNames = append(afterNames, entry.Name())
+	}
+	sort.Strings(afterNames)
+	if !reflect.DeepEqual(afterNames, rootNames) {
+		t.Errorf("inspect/explain changed root entries: before=%v after=%v", rootNames, afterNames)
+	}
+}
