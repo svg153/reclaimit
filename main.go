@@ -43,6 +43,16 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		}
 		return 0
 	}
+	if cfg.Command == "rules-validate" {
+		catalog, err := scanner.LoadUserRulePack(cfg.RulesFile)
+		if err != nil {
+			return exitf(stderr, "error: %v\n", err)
+		}
+		if err := writef(stdout, "rule pack valid: %d effective rules (catalog v%d)\n", len(catalog.Rules), catalog.Version); err != nil {
+			return exitf(stderr, "error: writing validation result: %v\n", err)
+		}
+		return 0
+	}
 	if cfg.Command == "doctor" {
 		report := doctor.Run(doctor.Options{
 			Version: Version,

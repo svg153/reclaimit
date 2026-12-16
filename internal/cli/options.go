@@ -50,6 +50,7 @@ type Options struct {
 	PlanImport        string
 	OutFile           string
 	IgnoreFile        string
+	RulesFile         string
 	IncludeCategories []string
 	ExcludeCategories []string
 	ExcludeGroups     []string
@@ -82,6 +83,12 @@ func ParseConfig(args []string) (Options, error) {
 
 	if len(args) > 0 {
 		switch args[0] {
+		case "rules":
+			if len(args) < 2 || args[1] != "validate" {
+				return cfg, fmt.Errorf("rules requires the validate subcommand")
+			}
+			cfg.Command = "rules-validate"
+			args = args[2:]
 		case "help":
 			if len(args) > 2 {
 				return cfg, fmt.Errorf("unexpected arguments after help topic: %q", strings.Join(args[2:], " "))
@@ -159,6 +166,7 @@ func ParseConfig(args []string) (Options, error) {
 	fs.IntVar(&cfg.Workers, "workers", cfg.Workers, "maximum concurrent workers across the complete traversal")
 	fs.StringVar(&cfg.OutFile, "out", "", "write the report to a file")
 	fs.StringVar(&cfg.IgnoreFile, "ignore-file", "", "path to a .reclaimitignore file with exclusion rules")
+	fs.StringVar(&cfg.RulesFile, "rules-file", "", "explicit path to a local JSON rule pack")
 	fs.StringVar(&cfg.SelectionExport, "export-selection", "", "write the reviewed selection to a versioned JSON manifest")
 	fs.StringVar(&cfg.SelectionImport, "import-selection", "", "load and validate a versioned JSON selection manifest")
 	fs.StringVar(&cfg.PlanExport, "export-plan", "", "write a reviewed cleanup plan for a later dry run or apply")
@@ -203,6 +211,12 @@ func ParseConfig(args []string) (Options, error) {
 	}
 	if cfg.PlanImport != "" && cfg.Command != "clean" {
 		return cfg, errors.New("--plan is only supported with clean")
+	}
+	if cfg.Command == "rules-validate" && cfg.RulesFile == "" {
+		return cfg, errors.New("rules validate requires --rules-file")
+	}
+	if cfg.RulesFile != "" && cfg.Command != "rules-validate" {
+		return cfg, errors.New("--rules-file is currently supported only with rules validate")
 	}
 
 	if cfg.Format != "plain" && cfg.Format != "markdown" && cfg.Format != "json" {

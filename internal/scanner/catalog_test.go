@@ -1,9 +1,77 @@
 package scanner
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
+
+func TestLoadUserRulePackRejectsInvalidPackWithoutPartialRules(t *testing.T) {
+	cases := map[string]string{
+		"invalid json":           `{`,
+		"trailing json":          `{"version":1,"rules":[{}]} {}`,
+		"unknown fields":         `{"version":1,"unexpected":true,"rules":[{}]}`,
+		"unsupported schema":     `{"version":2,"rules":[{"id":"user-cache"}]}`,
+		"empty pack":             `{"version":1,"rules":[]}`,
+		"duplicate IDs":          `{"version":1,"rules":[{"id":"user-cache"},{"id":"user-cache"}]}`,
+		"built-in collision":     `{"version":1,"rules":[{"id":"rust-target"}]}`,
+		"unsafe glob":            `{"version":1,"rules":[{"id":"user-cache","display":"cache","description":"cache","safety_note":"review first","risk_level":"review","cost":"medium","regeneration":"tool recreates it","provenance":"local pack","match":{"directory_names":["cache*"],"parent_any":["package.json"]}}]}`,
+		"file extension matcher": `{"version":1,"rules":[{"id":"user-cache","display":"cache","description":"cache","safety_note":"review first","risk_level":"review","cost":"medium","regeneration":"tool recreates it","provenance":"local pack","match":{"file_extensions":[".cache"]},"evidence":{"parent_any":["package.json"]}}]}`,
+		"risk downgrade":         `{"version":1,"rules":[{"id":"user-cache","display":"cache","description":"cache","safety_note":"review first","risk_level":"low","cost":"medium","regeneration":"tool recreates it","provenance":"local pack","match":{"directory_names":["cache"]},"evidence":{"parent_any":["package.json"]}}]}`,
+		"missing evidence":       `{"version":1,"rules":[{"id":"user-cache","display":"cache","description":"cache","safety_note":"review first","risk_level":"review","cost":"medium","regeneration":"tool recreates it","provenance":"local pack","match":{"directory_names":["cache"]}}]}`,
+		"unsafe project marker":  `{"version":1,"rules":[{"id":"user-cache","display":"cache","description":"cache","safety_note":"review first","risk_level":"review","cost":"medium","regeneration":"tool recreates it","provenance":"local pack","match":{"directory_names":["cache"]},"evidence":{"parent_any":["id_rsa"]}}]}`,
+		"child marker only":      `{"version":1,"rules":[{"id":"user-cache","display":"cache","description":"cache","safety_note":"review first","risk_level":"review","cost":"medium","regeneration":"tool recreates it","provenance":"local pack","match":{"directory_names":["cache"]},"evidence":{"child_any":["CACHEDIR.TAG"]}}]}`,
+		"invalid metadata":       `{"version":1,"rules":[{"id":"bad/id","display":"cache","description":"cache","safety_note":"review first","risk_level":"review","cost":"medium","regeneration":"tool recreates it","provenance":"local pack","match":{"directory_names":["cache"]},"evidence":{"parent_any":["package.json"]}}]}`,
+	}
+	for name, contents := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "rules.json")
+			if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := LoadUserRulePack(path)
+			if err == nil {
+				t.Fatal("LoadUserRulePack() accepted invalid pack")
+			}
+		})
+	}
+}
+
+func TestLoadUserRulePackReportsMissingFile(t *testing.T) {
+	if _, err := LoadUserRulePack(filepath.Join(t.TempDir(), "missing.json")); err == nil {
+		t.Fatal("LoadUserRulePack() on missing file should fail")
+	}
+}
+
+func TestLoadUserRulePackAddsReviewOnlyLiteralRules(t *testing.T) {
+	pack := UserRulePack{Version: UserRulePackVersion, Rules: []Rule{{
+		ID: "team-cache", Display: "Team cache", Description: "Tool cache", SafetyNote: "Review before removal",
+		RiskLevel: RiskReview, Cost: "medium", Regeneration: "Recreated by the tool", Provenance: "local rule pack",
+		Match:    RuleMatch{DirectoryNames: []string{"tool-cache"}},
+		Evidence: RuleEvidence{ParentAny: []string{"package.json"}, RequireUntracked: true, ExcludeIgnored: true},
+	}}}
+	contents, err := json.Marshal(pack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "rules.json")
+	if err := os.WriteFile(path, contents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := LoadUserRulePack(path)
+	if err != nil {
+		t.Fatalf("LoadUserRulePack() error = %v", err)
+	}
+	if catalog.Version != RuleCatalogVersion || len(catalog.Rules) != len(BuiltInRuleCatalog().Rules)+1 {
+		t.Fatalf("effective catalog version/rule count = %d/%d", catalog.Version, len(catalog.Rules))
+	}
+	rule, ok := ruleByID(catalog, "team-cache")
+	if !ok || rule.RiskLevel != RiskReview || !rule.Evidence.RequireUntracked || !rule.Evidence.ExcludeIgnored {
+		t.Fatalf("custom rule did not retain review/evidence floor: %+v", rule)
+	}
+}
 
 func TestValidateRuleCatalogRejectsUnsafeRules(t *testing.T) {
 	cases := map[string]func(*RuleCatalog){

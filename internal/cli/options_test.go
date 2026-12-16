@@ -173,6 +173,19 @@ func TestParseConfigDoctorCommand(t *testing.T) {
 	}
 }
 
+func TestParseConfigRulesValidateRequiresExplicitLocalFile(t *testing.T) {
+	cfg, err := ParseConfig([]string{"rules", "validate", "--rules-file", "team-rules.json"})
+	if err != nil {
+		t.Fatalf("ParseConfig() error = %v", err)
+	}
+	if cfg.Command != "rules-validate" || cfg.RulesFile != "team-rules.json" {
+		t.Fatalf("rules validate config = %+v", cfg)
+	}
+	if _, err := ParseConfig([]string{"rules", "validate"}); err == nil {
+		t.Fatal("rules validate without an explicit file should fail")
+	}
+}
+
 // TestParseConfigHelpFlags validates help flag parsing.
 func TestParseConfigHelpFlags(t *testing.T) {
 	cfg, err := ParseConfig([]string{"--help"})

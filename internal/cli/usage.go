@@ -16,6 +16,7 @@ Commands:
   classify   Classify agent worktrees and clones by git safety
   diff       Compare two versioned JSON reports without rescanning
   doctor     Check the local reclaimit installation
+  rules      Validate, list, or explain rule packs
   tui        Open the interactive review interface
   help       Show command help
   version    Print the version
@@ -30,6 +31,14 @@ Use "reclaimit <command> --help" for more information about a command.
 Compares two versioned JSON reports without reading or modifying the scanned
 filesystem. Anonymous reports retain aggregate comparisons but omit path-level
 candidate changes.
+`
+	}
+	if topic == "rules-validate" || topic == "rules" {
+		return `Usage:
+  reclaimit rules validate --rules-file PACK.json
+
+Validates one explicitly selected local JSON rule pack without network access
+or executable hooks. Invalid packs are rejected completely.
 `
 	}
 	if topic == "classify" {
