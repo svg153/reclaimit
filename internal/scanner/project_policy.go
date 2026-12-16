@@ -101,8 +101,8 @@ func LoadProjectPolicy(path, root string) (ProjectPolicy, error) {
 	return policy, nil
 }
 
-func (p ProjectPolicy) OverrideFor(projectRoot string) (ProjectOverride, bool) {
-	key, err := filepath.EvalSymlinks(projectRoot)
+func (p ProjectPolicy) OverrideFor(path string) (ProjectOverride, bool) {
+	key, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return ProjectOverride{}, false
 	}
@@ -110,8 +110,18 @@ func (p ProjectPolicy) OverrideFor(projectRoot string) (ProjectOverride, bool) {
 	if err != nil {
 		return ProjectOverride{}, false
 	}
-	override, ok := p.Overrides[filepath.Clean(key)]
-	return override, ok
+	key = filepath.Clean(key)
+	if override, ok := p.Overrides[key]; ok {
+		return override, true
+	}
+	var selected ProjectOverride
+	selectedRoot := ""
+	for projectRoot, override := range p.Overrides {
+		if len(projectRoot) > len(selectedRoot) && pathWithinRoot(key, projectRoot) {
+			selected, selectedRoot = override, projectRoot
+		}
+	}
+	return selected, selectedRoot != ""
 }
 
 func recognizedPolicyProject(path string) bool {

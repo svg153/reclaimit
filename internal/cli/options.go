@@ -51,6 +51,7 @@ type Options struct {
 	OutFile           string
 	IgnoreFile        string
 	RulesFile         string
+	ProjectPolicyFile string
 	RulePath          string
 	IncludeCategories []string
 	ExcludeCategories []string
@@ -198,6 +199,7 @@ func ParseConfig(args []string) (Options, error) {
 	fs.StringVar(&cfg.OutFile, "out", "", "write the report to a file")
 	fs.StringVar(&cfg.IgnoreFile, "ignore-file", "", "path to a .reclaimitignore file with exclusion rules")
 	fs.StringVar(&cfg.RulesFile, "rules-file", "", "explicit path to a local JSON rule pack")
+	fs.StringVar(&cfg.ProjectPolicyFile, "project-policy", "", "explicit path to a local project keep/review policy")
 	fs.StringVar(&cfg.SelectionExport, "export-selection", "", "write the reviewed selection to a versioned JSON manifest")
 	fs.StringVar(&cfg.SelectionImport, "import-selection", "", "load and validate a versioned JSON selection manifest")
 	fs.StringVar(&cfg.PlanExport, "export-plan", "", "write a reviewed cleanup plan for a later dry run or apply")
@@ -248,6 +250,9 @@ func ParseConfig(args []string) (Options, error) {
 	}
 	if cfg.RulesFile != "" && cfg.Command != "rules-validate" && cfg.Command != "rules-list" && cfg.Command != "rules-explain" && cfg.Command != "analyze" && cfg.Command != "clean" {
 		return cfg, errors.New("--rules-file is supported only with analyze, clean, and rules commands")
+	}
+	if cfg.ProjectPolicyFile != "" && cfg.Command != "analyze" && cfg.Command != "clean" && cfg.Command != "tui" {
+		return cfg, errors.New("--project-policy is supported only with analyze, clean, and tui")
 	}
 	if (cfg.Command == "rules-list" || cfg.Command == "rules-explain") && cfg.Format == "markdown" {
 		return cfg, errors.New("rules list and explain support plain or json output")

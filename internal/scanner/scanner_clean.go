@@ -14,11 +14,12 @@ import (
 )
 
 type CleanOptions struct {
-	DryRun      bool
-	Logger      *slog.Logger
-	Root        string
-	Catalog     RuleCatalog
-	RiskProfile string
+	DryRun            bool
+	Logger            *slog.Logger
+	Root              string
+	Catalog           RuleCatalog
+	RiskProfile       string
+	ProjectPolicyFile string
 }
 
 type CleanIssue struct {
@@ -43,12 +44,13 @@ type CleanResult struct {
 }
 
 type verifiedCandidate struct {
-	candidate   Candidate
-	actualBytes int64
-	info        os.FileInfo
-	root        string
-	catalog     RuleCatalog
-	profile     PolicyProfile
+	candidate      Candidate
+	actualBytes    int64
+	info           os.FileInfo
+	root           string
+	catalog        RuleCatalog
+	profile        PolicyProfile
+	policySnapshot string
 }
 
 type cleanOperations struct {
@@ -114,6 +116,19 @@ func cleanWithContextAndOperations(ctx context.Context, candidates []Candidate, 
 		return CleanResult{}, err
 	}
 	profile := legacyProfile(options.RiskProfile)
+	projectPolicy := ProjectPolicy{Overrides: map[string]ProjectOverride{}}
+	if options.ProjectPolicyFile != "" {
+		policyRoot := options.Root
+		if policyRoot == "" && len(candidates) > 0 {
+			policyRoot = candidates[0].root
+		}
+		var err error
+		projectPolicy, err = LoadProjectPolicy(options.ProjectPolicyFile, policyRoot)
+		if err != nil {
+			return CleanResult{}, err
+		}
+	}
+	policySnapshot := PolicyFingerprintWithProject(profile, projectPolicy.Fingerprint)
 	logger := options.Logger
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -130,6 +145,11 @@ func cleanWithContextAndOperations(ctx context.Context, candidates []Candidate, 
 	for _, candidate := range normalized {
 		if err := ctx.Err(); err != nil {
 			return result, err
+		}
+		if candidate.ProjectOverride == OverrideNone {
+			if override, ok := projectPolicy.OverrideFor(candidate.Path); ok {
+				candidate.ProjectOverride = override.Mode
+			}
 		}
 		rootValue := options.Root
 		if rootValue == "" {
@@ -148,10 +168,10 @@ func cleanWithContextAndOperations(ctx context.Context, candidates []Candidate, 
 			if err != nil || scannedRoot != root {
 				issue = &CleanIssue{Status: "skipped", Reason: "candidate scan root changed", Bytes: candidate.Bytes}
 			} else {
-				actualBytes, info, issue = verifyCandidateAtRoot(ctx, candidate, root, options.Catalog, profile)
+				actualBytes, info, issue = verifyCandidateAtRoot(ctx, candidate, root, options.Catalog, profile, policySnapshot)
 			}
 		} else {
-			actualBytes, info, issue = verifyCandidateAtRoot(ctx, candidate, root, options.Catalog, profile)
+			actualBytes, info, issue = verifyCandidateAtRoot(ctx, candidate, root, options.Catalog, profile, policySnapshot)
 		}
 		if err := ctx.Err(); err != nil {
 			return result, err
@@ -167,7 +187,7 @@ func cleanWithContextAndOperations(ctx context.Context, candidates []Candidate, 
 		}
 		result.VerifiedBytes += actualBytes
 		candidate.root = root
-		verified = append(verified, verifiedCandidate{candidate: candidate, actualBytes: actualBytes, info: info, root: root, catalog: options.Catalog, profile: profile})
+		verified = append(verified, verifiedCandidate{candidate: candidate, actualBytes: actualBytes, info: info, root: root, catalog: options.Catalog, profile: profile, policySnapshot: policySnapshot})
 		logger.Info("clean candidate verified",
 			"path", candidate.Path,
 			"bytes", actualBytes,
@@ -233,7 +253,7 @@ func quarantineAndDelete(item verifiedCandidate, operations cleanOperations) (bo
 }
 
 func quarantineAndDeleteWithContext(ctx context.Context, item verifiedCandidate, operations cleanOperations) (bool, *CleanIssue) {
-	actualBytes, currentInfo, issue := verifyCandidateAtRoot(ctx, item.candidate, item.root, item.catalog, item.profile)
+	actualBytes, currentInfo, issue := verifyCandidateAtRoot(ctx, item.candidate, item.root, item.catalog, item.profile, item.policySnapshot)
 	if issue != nil {
 		return false, issue
 	}
@@ -269,7 +289,7 @@ func quarantineAndDeleteWithContext(ctx context.Context, item verifiedCandidate,
 		}
 		return false, &CleanIssue{Status: "skipped", Reason: err.Error(), Bytes: item.actualBytes}
 	}
-	if _, _, issue := verifyCandidateAtRoot(ctx, item.candidate, item.root, item.catalog, item.profile); issue != nil {
+	if _, _, issue := verifyCandidateAtRoot(ctx, item.candidate, item.root, item.catalog, item.profile, item.policySnapshot); issue != nil {
 		if cleanupErr := operations.remove(quarantineDir); cleanupErr != nil {
 			issue.Reason += fmt.Sprintf("; empty quarantine cleanup: %v", cleanupErr)
 		}
@@ -370,7 +390,10 @@ func verifyCandidate(candidate Candidate) (int64, os.FileInfo, *CleanIssue) {
 	return verifyCandidateContents(candidate)
 }
 
-func verifyCandidateAtRoot(ctx context.Context, candidate Candidate, root string, catalog RuleCatalog, profile PolicyProfile) (int64, os.FileInfo, *CleanIssue) {
+func verifyCandidateAtRoot(ctx context.Context, candidate Candidate, root string, catalog RuleCatalog, profile PolicyProfile, policySnapshot string) (int64, os.FileInfo, *CleanIssue) {
+	if candidate.ProjectOverride != OverrideNone {
+		return 0, nil, &CleanIssue{Status: "skipped", Reason: "project policy requires keep or review", Bytes: candidate.Bytes}
+	}
 	if issue := validateCandidateScope(candidate, root); issue != nil {
 		return 0, nil, issue
 	}
@@ -378,7 +401,7 @@ func verifyCandidateAtRoot(ctx context.Context, candidate Candidate, root string
 		return 0, nil, &CleanIssue{Status: "skipped", Reason: err.Error(), Bytes: candidate.Bytes}
 	}
 	rule, ruleExists := ruleByID(catalog, candidate.CategoryKey)
-	if candidate.policyVersion != 0 && (candidate.policyVersion != PolicyVersion || candidate.policySnapshot != PolicyFingerprint(profile) || !ruleExists || candidate.policy != fingerprintCandidatePolicy(profile, rule)) {
+	if candidate.policyVersion != 0 && (candidate.policyVersion != PolicyVersion || candidate.policySnapshot != policySnapshot || !ruleExists || candidate.policy != fingerprintCandidatePolicySnapshot(policySnapshot, rule)) {
 		return 0, nil, &CleanIssue{Status: "skipped", Reason: "policy changed since selection", Bytes: candidate.Bytes}
 	}
 	if candidate.policyVersion == 0 && isCustomRuleID(candidate.CategoryKey) && (isProtectedUserDataPath(candidate.Path) || !ruleExists || candidate.policy == "" || candidate.policy != ruleFingerprint(rule)) {

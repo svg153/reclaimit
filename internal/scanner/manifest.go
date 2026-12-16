@@ -156,6 +156,9 @@ func NewCleanupPlanWithPolicy(root string, candidates []Candidate, policyVersion
 		return CleanupPlan{}, fmt.Errorf("unsupported or missing cleanup plan policy version %d", policyVersion)
 	}
 	for _, candidate := range candidates {
+		if candidate.ProjectOverride != OverrideNone {
+			return CleanupPlan{}, fmt.Errorf("project policy keeps candidate %q out of cleanup plans", candidate.Path)
+		}
 		if candidate.policyVersion != 0 && (candidate.policyVersion != policyVersion || candidate.policySnapshot != policyFingerprint) {
 			return CleanupPlan{}, errors.New("cleanup plan candidates use a different policy snapshot")
 		}
@@ -262,6 +265,9 @@ func validateManifestCandidates(manifestRootValue string, expectedCandidates []M
 		if !ok {
 			mismatches = append(mismatches, SelectionMismatch{Path: expected.Path, Status: "missing", Reason: "candidate is no longer present"})
 			continue
+		}
+		if currentCandidate.ProjectOverride != OverrideNone {
+			return nil, nil, fmt.Errorf("project policy keeps candidate %q out of cleanup plans", currentCandidate.Path)
 		}
 		if currentCandidate.IsDir != expected.IsDir || currentCandidate.Bytes != expected.Bytes ||
 			currentCandidate.CategoryKey != expected.CategoryKey || !currentCandidate.ModifiedAt.Equal(expected.ModifiedAt) ||
