@@ -96,6 +96,9 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		}
 		return writeRuleOutput(stdout, stderr, cfg.OutFile, output, cfg.Anonymous)
 	}
+	if cfg.Command == "history-restore" {
+		return runHistoryRestore(cfg, stdout, stderr)
+	}
 	if cfg.Command == "history-list" || cfg.Command == "history-show" {
 		return runHistoryCommand(cfg, stdout, stderr)
 	}
@@ -593,7 +596,6 @@ type historyListEntry struct {
 }
 
 type anonymousHistoryItem struct {
-	ID       string `json:"id"`
 	Status   string `json:"status"`
 	Bytes    int64  `json:"bytes"`
 	Measured bool   `json:"measured"`
@@ -675,7 +677,7 @@ func runHistoryCommand(cfg cli.Options, stdout, stderr io.Writer) int {
 			}
 			for _, item := range operation.Items {
 				redacted.Items = append(redacted.Items, anonymousHistoryItem{
-					ID: item.ID, Status: item.Status, Bytes: item.Bytes, Measured: item.Measured,
+					Status: item.Status, Bytes: item.Bytes, Measured: item.Measured,
 				})
 			}
 			data, err = json.Marshal(redacted)
@@ -692,7 +694,7 @@ func runHistoryCommand(cfg cli.Options, stdout, stderr io.Writer) int {
 			operation.ID, operation.Status,
 			operation.StartedAt.Format(time.RFC3339), operation.UpdatedAt.Format(time.RFC3339))
 		for _, item := range operation.Items {
-			fmt.Fprintf(&builder, "  %s  %s  %d bytes\n", item.ID, item.Status, item.Bytes)
+			fmt.Fprintf(&builder, "  %s  %d bytes\n", item.Status, item.Bytes)
 		}
 		output = builder.String()
 	} else {
@@ -717,6 +719,28 @@ func runHistoryCommand(cfg cli.Options, stdout, stderr io.Writer) int {
 	if err := writeString(stdout, output); err != nil {
 		return exitf(stderr, "error: writing cleanup history record\n")
 	}
+	return 0
+}
+
+func runHistoryRestore(cfg cli.Options, stdout, stderr io.Writer) int {
+	directory, err := history.DefaultDirectory()
+	if err != nil {
+		return historyError(stderr, cfg.Anonymous, err)
+	}
+	operation, err := (history.Store{Directory: directory}).Restore(cfg.HistoryID, cfg.HistoryItemID, cfg.HistoryDestination)
+	if err != nil {
+		return historyError(stderr, cfg.Anonymous, err)
+	}
+	if cfg.Anonymous {
+		if err := writeString(stdout, "Restore completed; local paths and item identifiers redacted.\n"); err != nil {
+			return exitf(stderr, "error: writing cleanup history result\n")
+		}
+		return 0
+	}
+	if err := writef(stdout, "Restored item %s to %s.\n", cfg.HistoryItemID, cfg.HistoryDestination); err != nil {
+		return exitf(stderr, "error: writing cleanup history result\n")
+	}
+	_ = operation
 	return 0
 }
 

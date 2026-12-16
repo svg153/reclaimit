@@ -1750,6 +1750,9 @@ func newHistoryRestoreFixture(t *testing.T) (history.Operation, string) {
 func TestRunHistoryRestoreMovesSelectedQuarantine(t *testing.T) {
 	operation, quarantinePath := newHistoryRestoreFixture(t)
 	destination := filepath.Join(operation.Root, "restored", "cache")
+	if err := os.Mkdir(filepath.Dir(destination), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	args := []string{"history", "restore", "--id", operation.ID, "--item-id", "item-restore", "--destination", destination}
 	var stdout, stderr bytes.Buffer
 	if code := Run(args, &stdout, &stderr); code != 0 {

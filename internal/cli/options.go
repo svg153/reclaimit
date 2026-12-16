@@ -56,6 +56,8 @@ type Options struct {
 	ProjectPolicyFile string
 	RulePath          string
 	HistoryID         string
+	HistoryItemID     string
+	HistoryDestination string
 	IncludeCategories []string
 	ExcludeCategories []string
 	ExcludeGroups     []string
@@ -94,11 +96,18 @@ func ParseConfig(args []string) (Options, error) {
 				return cfg, nil
 			}
 			if len(args) < 2 {
-				return cfg, errors.New("history requires list or show")
+				return cfg, errors.New("history requires list, show, or restore")
 			}
 			switch args[1] {
 			case "list":
 				cfg.Command = "history-list"
+				args = args[2:]
+			case "restore":
+				if len(args) == 3 && (args[2] == "-h" || args[2] == "--help") {
+					cfg.Command, cfg.HelpTopic = "help", "history-restore"
+					return cfg, nil
+				}
+				cfg.Command = "history-restore"
 				args = args[2:]
 			case "show":
 				if len(args) == 3 && (args[2] == "-h" || args[2] == "--help") {
@@ -207,8 +216,12 @@ func ParseConfig(args []string) (Options, error) {
 	}
 
 	fs.StringVar(&cfg.Root, "root", cfg.Root, "path to scan")
-	if cfg.Command == "history-show" {
+	if cfg.Command == "history-show" || cfg.Command == "history-restore" {
 		fs.StringVar(&cfg.HistoryID, "id", "", "cleanup history operation ID")
+	}
+	if cfg.Command == "history-restore" {
+		fs.StringVar(&cfg.HistoryItemID, "item-id", "", "quarantined history item ID")
+		fs.StringVar(&cfg.HistoryDestination, "destination", "", "new destination path inside the recorded root")
 	}
 	fs.StringVar(&cfg.Format, "format", cfg.Format, "output format: plain, markdown or json")
 	fs.StringVar(&cfg.GroupMode, "group-mode", cfg.GroupMode, "group candidates by repo or depth")
@@ -307,6 +320,14 @@ func ParseConfig(args []string) (Options, error) {
 	if cfg.Command == "history-show" && cfg.HistoryID == "" {
 		return cfg, errors.New("history show requires --id")
 	}
+	if cfg.Command == "history-restore" {
+		if cfg.HistoryID == "" || cfg.HistoryItemID == "" || cfg.HistoryDestination == "" {
+			return cfg, errors.New("history restore requires --id, --item-id, and --destination")
+		}
+		if cfg.Format != "plain" {
+			return cfg, errors.New("history restore supports plain output only")
+		}
+	}
 	if cfg.Format != "plain" && cfg.Format != "markdown" && cfg.Format != "json" {
 		return cfg, fmt.Errorf("unsupported format %q", cfg.Format)
 	}
@@ -396,7 +417,7 @@ func ParseConfig(args []string) (Options, error) {
 
 func validHelpTopic(topic string) bool {
 	switch topic {
-	case "analyze", "clean", "classify", "doctor", "tui", "diff", "rules", "rules-list", "rules-explain", "history", "history-list", "history-show":
+	case "analyze", "clean", "classify", "doctor", "tui", "diff", "rules", "rules-list", "rules-explain", "history", "history-list", "history-show", "history-restore":
 		return true
 	default:
 		return false
