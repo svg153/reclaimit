@@ -72,3 +72,13 @@ func TestRunReportsServerError(t *testing.T) {
 		t.Fatalf("run code=%d stderr=%q", code, stderr.String())
 	}
 }
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("synthetic write failure") }
+
+func TestRunReturnsFailureWhenDiagnosticWriteFails(t *testing.T) {
+	if code := run(nil, strings.NewReader(""), &bytes.Buffer{}, failingWriter{}); code != 1 {
+		t.Fatalf("run code=%d, want 1 when diagnostics cannot be written", code)
+	}
+}
