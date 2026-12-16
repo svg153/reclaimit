@@ -70,7 +70,7 @@ func ExplainRulePath(ctx context.Context, path, root string, catalog RuleCatalog
 	var category Category
 	var matched bool
 	if info.IsDir() {
-		category, matched = MatchDirectoryForCatalog(canonicalTarget, catalog)
+		category, matched = MatchDirectoryWithEvidence(canonicalTarget, canonicalRoot, catalog)
 	} else if info.Mode().IsRegular() {
 		category, matched = MatchFileForCatalog(canonicalTarget, catalog)
 	}

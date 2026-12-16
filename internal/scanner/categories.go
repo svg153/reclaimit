@@ -118,6 +118,25 @@ func MatchDirectoryForCatalog(path string, catalog RuleCatalog) (Category, bool)
 	return Category{}, false
 }
 
+func MatchDirectoryWithEvidence(path, root string, catalog RuleCatalog) (Category, bool) {
+	var fallback Category
+	fallbackFound := false
+	for _, rule := range catalog.Rules {
+		if !matchesDirectoryRule(rule, path) {
+			continue
+		}
+		category := categoryFromRule(rule)
+		if !fallbackFound {
+			fallback = category
+			fallbackFound = true
+		}
+		if !ruleNeedsEvidence(rule.Evidence) || hasProjectMarkerEvidence(path, root, rule.Evidence) {
+			return category, true
+		}
+	}
+	return fallback, fallbackFound
+}
+
 func categoryFromRule(rule Rule) Category {
 	return categoriesFromCatalog(RuleCatalog{Version: RuleCatalogVersion, Rules: []Rule{rule}})[0]
 }

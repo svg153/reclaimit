@@ -1,7 +1,9 @@
 # Poo rule catalog research (R03)
 
-**Decision record, 2026-12-16.** This is a read-only inventory for #163. It does
-not import upstream rules or change runtime behavior. Paths below use only
+**Decision record, 2026-12-16.** The R03 inventory for #163 is read-only and did
+not import upstream rules or change runtime behavior. The final R04 section
+records separately verified official documentation for built-in additions.
+Paths below use only
 documented placeholders (`$HOME`, `%LOCALAPPDATA%`, `<project>`); the inventory
 contains no personal paths, report data, usernames, or exact machine sizes.
 
@@ -92,6 +94,25 @@ safe to delete.
    volumes, VM disks, credentials, session history, active work and workspace
    storage; every unknown or unreadable case stays protected.
 
-These are research candidates only. Each implementation needs its own approved
-issue/specification, regression tests before a fix, platform coverage, and
-acceptance evidence; no task becomes unblocked by this document alone.
+The Go-cache, Ruff, Cargo-registry, Docker, and agent/editor items above remain
+research candidates only. Each needs its own approved issue/specification,
+regression tests before a fix, platform coverage, and acceptance evidence; no
+task becomes unblocked by this document alone.
+
+## R04 accepted artifact evidence
+
+These upstream references support the R04 implementation metadata; they do not
+authorize deletion. Every candidate remains review-only and is filtered by
+Git tracking/ignore evidence.
+
+| Candidate | Official source | Bounded claim and exclusions |
+| --- | --- | --- |
+| Maven `target` | [Maven Clean Plugin](https://maven.apache.org/plugins/maven-clean-plugin/) | The `clean` goal removes the project build output directory. The scanner requires `pom.xml`; packaged output may still be useful, so it remains review-only. |
+| .NET `bin` / `obj` | [`dotnet clean`](https://learn.microsoft.com/dotnet/core/tools/dotnet-clean) | The command cleans prior build output and intermediate output. The scanner requires a project/solution file extension and keeps the category at review risk. |
+| CMake `CMakeFiles` | [CMake `CMAKE_FILES_DIRECTORY`](https://cmake.org/cmake/help/latest/variable/CMAKE_FILES_DIRECTORY.html) and [CMake build mode](https://cmake.org/cmake/help/latest/manual/cmake.1.html#build-tool-mode) | CMake generates internal build-system metadata. Only `CMakeFiles` beside `CMakeCache.txt` is matched; the full build directory and its outputs are not. |
+| Terraform `.terraform/providers` | [`terraform init`](https://developer.hashicorp.com/terraform/cli/commands/init) and [dependency lock file](https://developer.hashicorp.com/terraform/language/files/dependency-lock) | Initialization installs providers and the lock file records provider selections. Only provider binaries with `.tf` source and `.terraform.lock.hcl` are matched; modules, state, backend metadata, source, and whole `.terraform` trees are excluded. |
+
+The built-in evidence primitive `parent_file_extensions` recognizes variable-
+named project manifests without globs. It is also available to explicit user
+packs only for a fixed allowlist of project extensions and cannot bypass the
+normal untracked/non-ignored checks.
