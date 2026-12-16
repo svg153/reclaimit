@@ -1,7 +1,6 @@
 package history
 
 import (
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -170,13 +169,10 @@ func TestStorePruneRejectsNonDirectory(t *testing.T) {
 	if err := (Store{Directory: path}).prune(); err == nil { t.Fatal("prune accepted a regular file") }
 }
 
-type failingRandomReader struct{}
-func (failingRandomReader) Read([]byte) (int, error) { return 0, errors.New("random source unavailable") }
-
 func TestNewOperationReportsIdentifierFailure(t *testing.T) {
-	original := rand.Reader
-	rand.Reader = failingRandomReader{}
-	t.Cleanup(func() { rand.Reader = original })
+	original := historyRandomRead
+	historyRandomRead = func([]byte) (int, error) { return 0, errors.New("random source unavailable") }
+	t.Cleanup(func() { historyRandomRead = original })
 	_, err := NewOperation("/root", "plan", "cli", time.Now())
 	if err == nil || !strings.Contains(err.Error(), "create history identifier") {
 		t.Fatalf("NewOperation error = %v", err)

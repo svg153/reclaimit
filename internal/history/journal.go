@@ -31,6 +31,8 @@ const (
 	StatusSkipped     = "skipped"
 )
 
+var historyRandomRead = rand.Read
+
 var ErrNotFound = errors.New("cleanup history record not found")
 
 type Operation struct {
@@ -301,7 +303,7 @@ func validID(id string) bool {
 
 func newID() (string, error) {
 	var bytes [16]byte
-	if _, err := rand.Read(bytes[:]); err != nil {
+	if _, err := historyRandomRead(bytes[:]); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(bytes[:]), nil
