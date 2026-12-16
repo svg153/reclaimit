@@ -17,6 +17,7 @@ Commands:
   diff       Compare two versioned JSON reports without rescanning
   doctor     Check the local reclaimit installation
   rules      Validate, list, or explain rule packs
+  providers  Read-only inventory from explicitly selected providers
   tui        Open the interactive review interface
   help       Show command help
   version    Print the version
@@ -31,6 +32,15 @@ Use "reclaimit <command> --help" for more information about a command.
 Compares two versioned JSON reports without reading or modifying the scanned
 filesystem. Anonymous reports retain aggregate comparisons but omit path-level
 candidate changes.
+`
+	}
+	if topic == "providers" || topic == "providers-docker" {
+		return `Usage:
+  reclaimit providers docker [--format plain|json]
+
+Runs a bounded, read-only Docker inventory. Build Cache findings are report-only;
+volumes and unknown resources remain protected. This command never deletes or
+prunes Docker data. Normal analyze does not invoke Docker.
 `
 	}
 	if topic == "rules-validate" || topic == "rules" || topic == "rules-list" || topic == "rules-explain" {

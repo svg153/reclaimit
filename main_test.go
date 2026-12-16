@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/svg153/reclaimit/internal/cli"
+	"github.com/svg153/reclaimit/internal/providers"
 	"github.com/svg153/reclaimit/internal/scanner"
 	"github.com/svg153/reclaimit/internal/tui"
 )
@@ -29,6 +30,61 @@ func mustMkdirRootTest(t *testing.T, path string) {
 			if err := os.WriteFile(manifest, []byte("{}"), 0o644); err != nil {
 				t.Fatalf("write project manifest %s: %v", manifest, err)
 			}
+		}
+	}
+}
+
+func TestDockerProviderIsExplicitAndRendersReports(t *testing.T) {
+	original := runDockerProvider
+	calls := 0
+	result := providers.Result{SchemaVersion: 1, Provider: "docker", Status: providers.StatusAvailable, Version: "27.0.3", Capabilities: providers.Capabilities{ReadOnlyInventory: true, BuildCache: true}, Resources: []providers.Resource{{Kind: providers.ResourceBuildCache, Keep: true, ReportOnly: true}}}
+	runDockerProvider = func(context.Context) providers.Result { calls++; return result }
+	t.Cleanup(func() { runDockerProvider = original })
+	for _, test := range []struct{ format, want string }{{"plain", "Docker inventory: available"}, {"json", `"status":"available"`}} {
+		var stdout, stderr bytes.Buffer
+		args := []string{"providers", "docker"}
+		if test.format != "plain" {
+			args = append(args, "--format", test.format)
+		}
+		if code := RunContext(context.Background(), args, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), test.want) {
+			t.Fatalf("providers docker code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("explicit provider call count=%d, want 2", calls)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := RunContext(context.Background(), []string{"analyze", "--root", t.TempDir(), "--min-candidate-size", "1"}, &stdout, &stderr); code != 0 || calls != 2 {
+		t.Fatalf("analyze code=%d calls=%d stderr=%s", code, calls, stderr.String())
+	}
+}
+
+func TestDockerProviderUnavailableReport(t *testing.T) {
+	original := runDockerProvider
+	runDockerProvider = func(context.Context) providers.Result {
+		return providers.Result{SchemaVersion: 1, Provider: "docker", Status: providers.StatusUnavailable, Message: "Docker CLI or daemon unavailable"}
+	}
+	t.Cleanup(func() { runDockerProvider = original })
+	var stdout, stderr bytes.Buffer
+	if code := RunContext(context.Background(), []string{"providers", "docker"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "Docker CLI or daemon unavailable") {
+		t.Fatalf("unavailable report code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestDockerProviderWriteFailuresAreReported(t *testing.T) {
+	original := runDockerProvider
+	runDockerProvider = func(context.Context) providers.Result {
+		return providers.Result{SchemaVersion: 1, Provider: "docker", Status: providers.StatusAvailable}
+	}
+	t.Cleanup(func() { runDockerProvider = original })
+	for _, format := range []string{"plain", "json"} {
+		args := []string{"providers", "docker"}
+		if format == "json" {
+			args = append(args, "--format", format)
+		}
+		var stderr bytes.Buffer
+		if code := RunContext(context.Background(), args, failingWriter{}, &stderr); code != 1 || !strings.Contains(stderr.String(), "writing provider report") {
+			t.Errorf("format %s write failure code=%d stderr=%q", format, code, stderr.String())
 		}
 	}
 }
