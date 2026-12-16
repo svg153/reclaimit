@@ -201,6 +201,22 @@ func TestParseConfigAllowsRulesFileForAnalyzeAndClean(t *testing.T) {
 	if cfg.Command != "clean" || cfg.RulesFile != "team-rules.json" {
 		t.Fatalf("clean config = %+v", cfg)
 	}
+	cfg, err = ParseConfig([]string{"rules", "list", "--rules-file", "team-rules.json"})
+	if err != nil || cfg.Command != "rules-list" || cfg.RulesFile != "team-rules.json" {
+		t.Fatalf("rules list config = %+v, error=%v", cfg, err)
+	}
+	cfg, err = ParseConfig([]string{"rules", "explain", "artifact", "--root", "."})
+	if err != nil || cfg.Command != "rules-explain" || cfg.RulePath != "artifact" {
+		t.Fatalf("rules explain config = %+v, error=%v", cfg, err)
+	}
+}
+
+func TestParseConfigRulesRejectsMissingOrUnsupportedSubcommands(t *testing.T) {
+	for _, args := range [][]string{{"rules"}, {"rules", "unknown"}, {"rules", "explain"}} {
+		if _, err := ParseConfig(args); err == nil {
+			t.Fatalf("ParseConfig(%q) should fail", args)
+		}
+	}
 }
 
 // TestParseConfigHelpFlags validates help flag parsing.
