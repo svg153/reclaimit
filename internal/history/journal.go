@@ -52,7 +52,6 @@ type journalTempFile interface {
 type Store struct{ Directory string }
 
 var defaultJournalTempFactory = func(directory, pattern string) (journalTempFile, error) { return os.CreateTemp(directory, pattern) }
-
 var journalTempFactory = defaultJournalTempFactory
 
 func (store Store) Save(operation Operation) error {
