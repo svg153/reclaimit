@@ -34,25 +34,29 @@ func run(args []string, input io.Reader, output, diagnostics io.Writer) int {
 		return 2
 	}
 	if *root == "" || flags.NArg() != 0 {
-		fmt.Fprintln(diagnostics, "error: provide exactly one --root directory")
+		if _, err := fmt.Fprintln(diagnostics, "error: provide exactly one --root directory"); err != nil {
+			return 1
+		}
 		return 2
 	}
 
 	server, err := mcpserver.NewServer(*root)
 	if err != nil {
-		fmt.Fprintf(diagnostics, "error: %v\n", err)
+		if _, writeErr := fmt.Fprintf(diagnostics, "error: %v\n", err); writeErr != nil {
+			return 1
+		}
 		return 2
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	transport := &mcp.IOTransport{
-		Reader:       io.NopCloser(input),
-		Writer:       writerCloser{output},
+		Reader:        io.NopCloser(input),
+		Writer:        writerCloser{output},
 		MaxLineLength: 1 << 20,
 	}
 	if err := serveMCP(ctx, server, transport); err != nil {
-		fmt.Fprintf(diagnostics, "mcp server stopped: %v\n", err)
+		_, _ = fmt.Fprintf(diagnostics, "mcp server stopped: %v\n", err)
 		return 1
 	}
 	return 0
