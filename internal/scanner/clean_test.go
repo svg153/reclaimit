@@ -9,14 +9,40 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/svg153/reclaimit/internal/process"
 )
+
+func inactiveCleanOptions(options CleanOptions) CleanOptions {
+	if options.ProcessAdapter == nil {
+		options.ProcessAdapter = fixedProcessAdapter{evidence: process.Evidence{State: process.StateInactive}}
+	}
+	return options
+}
+
+func verifiedInactiveCandidate(item verifiedCandidate) verifiedCandidate {
+	if item.root == "" {
+		item.root = item.candidate.root
+	}
+	if item.root == "" {
+		item.root = filepath.Dir(item.candidate.Path)
+	}
+	if item.processRoot == "" {
+		item.processRoot = item.candidate.Group
+	}
+	if item.processRoot == "" {
+		item.processRoot = item.root
+	}
+	item.processAdapter = fixedProcessAdapter{evidence: process.Evidence{State: process.StateInactive}}
+	return item
+}
 
 func TestCleanDeletesCustomCandidateFromFreshRulePackScan(t *testing.T) {
 	root, _, path, catalog, candidates := customCleanCandidate(t)
 	if len(candidates) != 1 || candidates[0].CategoryKey != "custom-generated" {
 		t.Fatalf("custom clean analysis candidates = %+v", candidates)
 	}
-	result, err := CleanWithOptions(candidates, CleanOptions{Root: root, Catalog: catalog})
+	result, err := CleanWithOptions(candidates, inactiveCleanOptions(CleanOptions{Root: root, Catalog: catalog}))
 	if err != nil {
 		t.Fatalf("CleanWithOptions returned error: %v", err)
 	}
@@ -36,7 +62,7 @@ func TestCleanRejectsChangedCustomRulePolicy(t *testing.T) {
 			changed.Rules[i].Description = "Changed after review."
 		}
 	}
-	result, err := CleanWithOptions(candidates, CleanOptions{Root: root, Catalog: changed})
+	result, err := CleanWithOptions(candidates, inactiveCleanOptions(CleanOptions{Root: root, Catalog: changed}))
 	if err != nil {
 		t.Fatalf("CleanWithOptions returned error: %v", err)
 	}
@@ -51,7 +77,7 @@ func TestCleanRejectsChangedCustomRulePolicy(t *testing.T) {
 func TestCleanKeepsDataWhenPolicyFingerprintChanged(t *testing.T) {
 	root, _, path, catalog, candidates := customCleanCandidate(t)
 	candidates[0].policySnapshot = "stale-policy"
-	result, err := CleanWithOptions(candidates, CleanOptions{Root: root, Catalog: catalog})
+	result, err := CleanWithOptions(candidates, inactiveCleanOptions(CleanOptions{Root: root, Catalog: catalog}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,6 +86,73 @@ func TestCleanKeepsDataWhenPolicyFingerprintChanged(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("policy mismatch removed candidate data: %v", err)
+	}
+}
+
+func TestCleanRechecksProcessActivityAndKeepsUnverifiedCandidates(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		evidence process.Evidence
+		err      error
+		outside  bool
+	}{
+		{
+			name: "active build",
+			evidence: process.Evidence{
+				State:   process.StateActive,
+				Matches: []process.ProcessContext{{Tool: process.ToolGo}},
+			},
+		},
+		{name: "unknown activity", evidence: process.Evidence{State: process.StateUnknown}},
+		{name: "adapter error", err: errors.New("private process context")},
+		{name: "project outside scan root", evidence: process.Evidence{State: process.StateInactive}, outside: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root, project, path, catalog, candidates := customCleanCandidate(t)
+			if test.outside {
+				candidates[0].Group = filepath.Dir(root)
+			}
+			if test.evidence.State == process.StateActive {
+				test.evidence.Matches[0].WorkingDirectory = project
+			}
+			result, err := CleanWithOptions(candidates, CleanOptions{
+				Root: root, Catalog: catalog,
+				ProcessAdapter: fixedProcessAdapter{evidence: test.evidence, err: test.err},
+			})
+			if err != nil {
+				t.Fatalf("CleanWithOptions returned error: %v", err)
+			}
+			if result.DeletedCandidates != 0 || result.SkippedCandidates != 1 {
+				t.Fatalf("unsafe activity was not skipped: %+v", result)
+			}
+			if _, err := os.Stat(path); err != nil {
+				t.Fatalf("unverified project candidate was removed: %v", err)
+			}
+			if strings.Contains(result.Issues[0].Reason, "private process context") {
+				t.Fatalf("adapter error leaked into clean result: %+v", result.Issues[0])
+			}
+		})
+	}
+}
+
+type cancelAfterProcessAdapter struct{ cancel context.CancelFunc }
+
+func (adapter cancelAfterProcessAdapter) Inspect(context.Context, string) (process.Evidence, error) {
+	adapter.cancel()
+	return process.Evidence{State: process.StateInactive}, nil
+}
+
+func TestCleanStopsWhenProcessRecheckIsCanceled(t *testing.T) {
+	root, _, path, catalog, candidates := customCleanCandidate(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	result, err := CleanWithContext(ctx, candidates, CleanOptions{
+		Root: root, Catalog: catalog, ProcessAdapter: cancelAfterProcessAdapter{cancel: cancel},
+	})
+	if !errors.Is(err, context.Canceled) || result.DeletedCandidates != 0 {
+		t.Fatalf("canceled activity recheck = (%+v, %v), want no deletion and cancellation", result, err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("canceled process recheck removed candidate data: %v", err)
 	}
 }
 
@@ -117,7 +210,7 @@ func TestCleanRejectsChangedCustomRuleEvidence(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			root, repo, path, catalog, candidates := customCleanCandidate(t)
 			test.mutate(t, repo, path)
-			result, err := CleanWithOptions(candidates, CleanOptions{Root: root, Catalog: catalog})
+			result, err := CleanWithOptions(candidates, inactiveCleanOptions(CleanOptions{Root: root, Catalog: catalog}))
 			if err != nil {
 				t.Fatalf("CleanWithOptions returned error: %v", err)
 			}
@@ -135,7 +228,7 @@ func TestCleanHonorsCanceledContextDuringCustomEvidenceCheck(t *testing.T) {
 	root, _, path, catalog, candidates := customCleanCandidate(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	result, err := CleanWithContext(ctx, candidates, CleanOptions{Root: root, Catalog: catalog})
+	result, err := CleanWithContext(ctx, candidates, inactiveCleanOptions(CleanOptions{Root: root, Catalog: catalog}))
 	if err == nil || result.DeletedCandidates != 0 {
 		t.Fatalf("canceled custom clean = (%+v, %v), want no deletion and cancellation error", result, err)
 	}
@@ -202,15 +295,54 @@ func TestCleanRemovesCandidates(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 
-	deleted, err := Clean([]Candidate{{root: root, Path: target, Bytes: 1, IsDir: true}})
+	result, err := CleanWithOptions([]Candidate{{root: root, Path: target, Bytes: 1, IsDir: true}}, inactiveCleanOptions(CleanOptions{Root: root}))
 	if err != nil {
-		t.Fatalf("Clean returned error: %v", err)
+		t.Fatalf("CleanWithOptions returned error: %v", err)
 	}
-	if deleted != 1 {
-		t.Fatalf("expected deleted bytes 1, got %d", deleted)
+	if result.DeletedBytes != 1 {
+		t.Fatalf("expected deleted bytes 1, got %d", result.DeletedBytes)
 	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
 		t.Fatalf("expected target to be deleted, stat err=%v", err)
+	}
+}
+
+func TestCleanWithoutVerifiedActivityKeepsCandidate(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "node_modules")
+	mustMkdir(t, target)
+	mustWriteFile(t, filepath.Join(target, "dep.js"), "user data")
+	deleted, err := Clean([]Candidate{{root: root, Path: target, Bytes: 9, IsDir: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted != 0 {
+		t.Fatalf("clean deleted %d bytes without verified inactive activity", deleted)
+	}
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("candidate data was removed without verified inactive activity: %v", err)
+	}
+}
+
+func TestQuarantineWithoutAdapterFailsClosed(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "candidate.bin")
+	if err := os.WriteFile(path, []byte("user data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleted, issue := quarantineAndDelete(verifiedCandidate{
+		candidate:   Candidate{Path: path, Bytes: int64(len("user data"))},
+		actualBytes: int64(len("user data")), info: info, root: root,
+	}, defaultCleanOperations)
+	if deleted || issue == nil || issue.Status != "skipped" || !strings.Contains(issue.Reason, "process activity could not be verified") {
+		t.Fatalf("quarantine without process adapter = (%v, %+v), want fail-closed skip", deleted, issue)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("candidate was removed without verified inactive activity: %v", err)
 	}
 }
 
@@ -231,7 +363,7 @@ func TestCleanSkipsChangedCandidateAndContinues(t *testing.T) {
 	result, err := CleanWithOptions([]Candidate{
 		{Path: changed, Bytes: 3},
 		{Path: unchanged, Bytes: 1},
-	}, CleanOptions{Root: root})
+	}, inactiveCleanOptions(CleanOptions{Root: root}))
 	if err != nil {
 		t.Fatalf("CleanWithOptions returned error: %v", err)
 	}
@@ -263,7 +395,7 @@ func TestCleanCollapsesNestedCandidates(t *testing.T) {
 	result, err := CleanWithOptions([]Candidate{
 		{Path: parent, Bytes: 1, IsDir: true},
 		{Path: child, Bytes: 1, IsDir: true},
-	}, CleanOptions{Root: root})
+	}, inactiveCleanOptions(CleanOptions{Root: root}))
 	if err != nil {
 		t.Fatalf("CleanWithOptions returned error: %v", err)
 	}
@@ -282,7 +414,7 @@ func TestCleanDryRunDoesNotDeleteVerifiedCandidates(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := CleanWithOptions([]Candidate{{root: root, Path: target, Bytes: 1, IsDir: true}}, CleanOptions{DryRun: true, Root: root})
+	result, err := CleanWithOptions([]Candidate{{root: root, Path: target, Bytes: 1, IsDir: true}}, inactiveCleanOptions(CleanOptions{DryRun: true, Root: root}))
 	if err != nil {
 		t.Fatalf("CleanWithOptions dry-run returned error: %v", err)
 	}
@@ -304,7 +436,7 @@ func TestCleanSkipsMissingAndTypeChangedCandidates(t *testing.T) {
 	result, err := CleanWithOptions([]Candidate{
 		{Path: filepath.Join(root, "missing"), Bytes: 1},
 		{Path: file, Bytes: 1, IsDir: true},
-	}, CleanOptions{Root: root})
+	}, inactiveCleanOptions(CleanOptions{Root: root}))
 	if err != nil {
 		t.Fatalf("CleanWithOptions returned error: %v", err)
 	}
@@ -335,7 +467,7 @@ func TestCleanQuarantinesReplacementInsteadOfDeletingIt(t *testing.T) {
 		return os.Rename(oldPath, quarantinePath)
 	}
 
-	result, err := cleanWithOperations([]Candidate{{root: root, Path: target, Bytes: 4}}, CleanOptions{Root: root}, operations)
+	result, err := cleanWithOperations([]Candidate{{root: root, Path: target, Bytes: 4}}, inactiveCleanOptions(CleanOptions{Root: root}), operations)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +507,7 @@ func TestCleanPreservesCandidateChangedInsideQuarantine(t *testing.T) {
 		}
 		return os.WriteFile(filepath.Join(quarantinePath, "new.js"), []byte("changed"), 0o644)
 	}
-	result, err := cleanWithOperations([]Candidate{{root: root, Path: target, Bytes: 1, IsDir: true}}, CleanOptions{Root: root}, operations)
+	result, err := cleanWithOperations([]Candidate{{root: root, Path: target, Bytes: 1, IsDir: true}}, inactiveCleanOptions(CleanOptions{Root: root}), operations)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +539,7 @@ func TestCleanReportsQuarantineFailureAndContinues(t *testing.T) {
 		}
 		return os.Rename(oldPath, quarantinePath)
 	}
-	result, err := cleanWithOperations([]Candidate{{root: root, Path: blocked, Bytes: 1}, {root: root, Path: deletable, Bytes: 1}}, CleanOptions{Root: root}, operations)
+	result, err := cleanWithOperations([]Candidate{{root: root, Path: blocked, Bytes: 1}, {root: root, Path: deletable, Bytes: 1}}, inactiveCleanOptions(CleanOptions{Root: root}), operations)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +562,7 @@ func TestCleanPermissionDeniedRenameFailsClosed(t *testing.T) {
 	}
 	operations := defaultCleanOperations
 	operations.rename = func(string, string) error { return os.ErrPermission }
-	result, err := cleanWithOperations([]Candidate{{root: root, Path: path, Bytes: 9}}, CleanOptions{Root: root}, operations)
+	result, err := cleanWithOperations([]Candidate{{root: root, Path: path, Bytes: 9}}, inactiveCleanOptions(CleanOptions{Root: root}), operations)
 	if err != nil {
 		t.Fatalf("cleanWithOperations returned error: %v", err)
 	}
@@ -454,7 +586,7 @@ func TestCleanReportsRecoverableDeleteFailure(t *testing.T) {
 	}
 	operations := defaultCleanOperations
 	operations.removeAll = func(string) error { return errors.New("delete denied") }
-	result, err := cleanWithOperations([]Candidate{{root: root, Path: target, Bytes: 1}}, CleanOptions{Root: root}, operations)
+	result, err := cleanWithOperations([]Candidate{{root: root, Path: target, Bytes: 1}}, inactiveCleanOptions(CleanOptions{Root: root}), operations)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -477,7 +609,7 @@ func TestCleanSkipsSymbolicLinks(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Skipf("symbolic links are unavailable: %v", err)
 	}
-	result, err := CleanWithOptions([]Candidate{{root: root, Path: link}}, CleanOptions{Root: root})
+	result, err := CleanWithOptions([]Candidate{{root: root, Path: link}}, inactiveCleanOptions(CleanOptions{Root: root}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -504,7 +636,7 @@ func TestCleanRejectsCandidateBehindSymlinkedParent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := CleanWithOptions([]Candidate{{Path: candidatePath, Bytes: info.Size(), ModifiedAt: info.ModTime()}}, CleanOptions{Root: root})
+	result, err := CleanWithOptions([]Candidate{{Path: candidatePath, Bytes: info.Size(), ModifiedAt: info.ModTime()}}, inactiveCleanOptions(CleanOptions{Root: root}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -527,7 +659,7 @@ func TestCleanRejectsCandidateOutsideScanRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := CleanWithOptions([]Candidate{{Path: candidatePath, Bytes: info.Size()}}, CleanOptions{Root: root})
+	result, err := CleanWithOptions([]Candidate{{Path: candidatePath, Bytes: info.Size()}}, inactiveCleanOptions(CleanOptions{Root: root}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -546,7 +678,7 @@ func TestCleanRejectsChangedScanRootAndMissingParent(t *testing.T) {
 	if err := os.WriteFile(path, []byte("safe"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	result, err := CleanWithOptions([]Candidate{{root: scannedRoot, Path: path, Bytes: 4}}, CleanOptions{Root: otherRoot})
+	result, err := CleanWithOptions([]Candidate{{root: scannedRoot, Path: path, Bytes: 4}}, inactiveCleanOptions(CleanOptions{Root: otherRoot}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -558,7 +690,7 @@ func TestCleanRejectsChangedScanRootAndMissingParent(t *testing.T) {
 	}
 
 	missingParent := filepath.Join(scannedRoot, "missing", "artifact.bin")
-	result, err = CleanWithOptions([]Candidate{{Path: missingParent, Bytes: 1}}, CleanOptions{Root: scannedRoot})
+	result, err = CleanWithOptions([]Candidate{{Path: missingParent, Bytes: 1}}, inactiveCleanOptions(CleanOptions{Root: scannedRoot}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -580,9 +712,9 @@ func TestQuarantineSkipsChangedIdentityAndSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deleted, issue := quarantineAndDelete(verifiedCandidate{
+	deleted, issue := quarantineAndDelete(verifiedInactiveCandidate(verifiedCandidate{
 		candidate: Candidate{Path: path, Bytes: 4}, actualBytes: 4, info: info,
-	}, defaultCleanOperations)
+	}), defaultCleanOperations)
 	if deleted || issue == nil || !strings.Contains(issue.Reason, "identity changed") {
 		t.Fatalf("changed identity outcome = (%v, %#v)", deleted, issue)
 	}
@@ -590,9 +722,9 @@ func TestQuarantineSkipsChangedIdentityAndSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deleted, issue = quarantineAndDelete(verifiedCandidate{
+	deleted, issue = quarantineAndDelete(verifiedInactiveCandidate(verifiedCandidate{
 		candidate: Candidate{Path: path, Bytes: 4}, actualBytes: 1, info: info,
-	}, defaultCleanOperations)
+	}), defaultCleanOperations)
 	if deleted || issue == nil || !strings.Contains(issue.Reason, "contents changed") {
 		t.Fatalf("changed size outcome = (%v, %#v)", deleted, issue)
 	}
@@ -609,7 +741,7 @@ func TestQuarantineRejectsUnsafePathAndReportsVerificationFailures(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	item := verifiedCandidate{candidate: Candidate{Path: path, Bytes: 4}, actualBytes: 4, info: info, root: root}
+	item := verifiedInactiveCandidate(verifiedCandidate{candidate: Candidate{Path: path, Bytes: 4}, actualBytes: 4, info: info, root: root})
 	operations := defaultCleanOperations
 	operations.mkdirTemp = func(string, string) (string, error) { return outside, nil }
 	deleted, issue := quarantineAndDelete(item, operations)
@@ -642,9 +774,9 @@ func TestQuarantineReportsPathStillPresentAfterRemoval(t *testing.T) {
 	}
 	operations := defaultCleanOperations
 	operations.removeAll = func(string) error { return nil }
-	deleted, issue := quarantineAndDelete(verifiedCandidate{
+	deleted, issue := quarantineAndDelete(verifiedInactiveCandidate(verifiedCandidate{
 		candidate: Candidate{Path: path, Bytes: 4}, actualBytes: 4, info: info,
-	}, operations)
+	}), operations)
 	if deleted || issue == nil || !strings.Contains(issue.Reason, "path still exists") {
 		t.Fatalf("existing quarantine after deletion outcome = (%v, %#v)", deleted, issue)
 	}
@@ -688,7 +820,7 @@ func TestCleanProtectsVersionControlMetadata(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, err := CleanWithOptions([]Candidate{{Path: dataPath, Bytes: info.Size()}}, CleanOptions{Root: root})
+			result, err := CleanWithOptions([]Candidate{{Path: dataPath, Bytes: info.Size()}}, inactiveCleanOptions(CleanOptions{Root: root}))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -752,7 +884,7 @@ func TestCleanRevalidatesTrackedAndIgnoredGenericArtifacts(t *testing.T) {
 				relative = filepath.ToSlash(relative)
 				runGitFixture(t, root, "add", relative)
 			}
-			result, err := CleanWithOptions([]Candidate{candidate}, CleanOptions{Root: root})
+			result, err := CleanWithOptions([]Candidate{candidate}, inactiveCleanOptions(CleanOptions{Root: root}))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -794,7 +926,7 @@ func TestCleanRevalidatesIgnoreStateBeforeQuarantine(t *testing.T) {
 		}
 		return path, nil
 	}
-	result, err := cleanWithOperations([]Candidate{{Path: artifact, CategoryKey: "js-build", Bytes: 9, IsDir: true}}, CleanOptions{Root: root}, operations)
+	result, err := cleanWithOperations([]Candidate{{Path: artifact, CategoryKey: "js-build", Bytes: 9, IsDir: true}}, inactiveCleanOptions(CleanOptions{Root: root}), operations)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -831,7 +963,7 @@ func TestCleanRevalidatesProjectMarkerBeforeQuarantine(t *testing.T) {
 		}
 		return path, nil
 	}
-	result, err := cleanWithOperations([]Candidate{{Path: artifact, CategoryKey: "rust-target", Bytes: 6, IsDir: true}}, CleanOptions{Root: root}, operations)
+	result, err := cleanWithOperations([]Candidate{{Path: artifact, CategoryKey: "rust-target", Bytes: 6, IsDir: true}}, inactiveCleanOptions(CleanOptions{Root: root}), operations)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -860,7 +992,7 @@ func TestCleanReportsEmptyQuarantineCleanupWarning(t *testing.T) {
 	}
 	operations := defaultCleanOperations
 	operations.remove = func(string) error { return errors.New("directory busy") }
-	result, err := cleanWithOperations([]Candidate{{root: root, Path: target, Bytes: 1}}, CleanOptions{Root: root}, operations)
+	result, err := cleanWithOperations([]Candidate{{root: root, Path: target, Bytes: 1}}, inactiveCleanOptions(CleanOptions{Root: root}), operations)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -885,10 +1017,10 @@ func TestLegacyCleanAndDryRunSurfaceCandidateFailures(t *testing.T) {
 
 func TestQuarantineReportsPreDeleteAndSetupFailures(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing")
-	deleted, issue := quarantineAndDelete(verifiedCandidate{
+	deleted, issue := quarantineAndDelete(verifiedInactiveCandidate(verifiedCandidate{
 		candidate:   Candidate{Path: missing, Bytes: 1},
 		actualBytes: 1,
-	}, defaultCleanOperations)
+	}), defaultCleanOperations)
 	if deleted || issue == nil || issue.Status != "skipped" {
 		t.Fatalf("missing candidate outcome = (%v, %#v)", deleted, issue)
 	}
@@ -902,7 +1034,7 @@ func TestQuarantineReportsPreDeleteAndSetupFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	item := verifiedCandidate{candidate: Candidate{Path: target, Bytes: 1}, actualBytes: 1, info: info}
+	item := verifiedInactiveCandidate(verifiedCandidate{candidate: Candidate{Path: target, Bytes: 1}, actualBytes: 1, info: info, root: root})
 	operations := defaultCleanOperations
 	operations.mkdirTemp = func(string, string) (string, error) {
 		return "", errors.New("quarantine unavailable")

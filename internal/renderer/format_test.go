@@ -96,7 +96,7 @@ func TestRenderReportAnonymousRedactsPathsWithoutMutatingInput(t *testing.T) {
 			{Path: "/home/alice/code/node_modules", Status: "missing"},
 		},
 		InactiveProjects: []scanner.InactiveProject{
-			{Path: "/home/alice/code", GeneratedBytes: 1024, GeneratedCount: 1, ReviewOnly: true, Reason: "review"},
+			{Path: "/home/alice/code", GeneratedBytes: 1024, GeneratedCount: 1, ActivityState: "unknown", ReviewOnly: true, Reason: "process activity could not be verified; candidate kept"},
 		},
 	}
 
@@ -106,6 +106,11 @@ func TestRenderReportAnonymousRedactsPathsWithoutMutatingInput(t *testing.T) {
 	}
 	if strings.Contains(output, "alice") || strings.Contains(output, "node_modules") {
 		t.Fatalf("anonymous output leaked path data: %s", output)
+	}
+	for _, sensitive := range []string{"working_directory", "process_args", "--api-key=private", "/private/worktree"} {
+		if strings.Contains(output, sensitive) {
+			t.Fatalf("anonymous output leaked process context %q: %s", sensitive, output)
+		}
 	}
 	var decoded struct {
 		Root             string                    `json:"root"`

@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/svg153/reclaimit/internal/process"
 )
 
 type CleanOptions struct {
@@ -20,6 +22,7 @@ type CleanOptions struct {
 	Catalog           RuleCatalog
 	RiskProfile       string
 	ProjectPolicyFile string
+	ProcessAdapter    process.Adapter
 }
 
 type CleanIssue struct {
@@ -51,6 +54,8 @@ type verifiedCandidate struct {
 	catalog        RuleCatalog
 	profile        PolicyProfile
 	policySnapshot string
+	processRoot    string
+	processAdapter process.Adapter
 }
 
 type cleanOperations struct {
@@ -111,6 +116,9 @@ func cleanWithContextAndOperations(ctx context.Context, candidates []Candidate, 
 	}
 	if options.Catalog.Version == 0 {
 		options.Catalog = BuiltInRuleCatalog()
+	}
+	if options.ProcessAdapter == nil {
+		options.ProcessAdapter = process.NewAdapter()
 	}
 	if err := validateRiskProfile(options.RiskProfile); err != nil {
 		return CleanResult{}, err
@@ -187,7 +195,11 @@ func cleanWithContextAndOperations(ctx context.Context, candidates []Candidate, 
 		}
 		result.VerifiedBytes += actualBytes
 		candidate.root = root
-		verified = append(verified, verifiedCandidate{candidate: candidate, actualBytes: actualBytes, info: info, root: root, catalog: options.Catalog, profile: profile, policySnapshot: policySnapshot})
+		processRoot := candidate.Group
+		if processRoot == "" {
+			processRoot = root
+		}
+		verified = append(verified, verifiedCandidate{candidate: candidate, actualBytes: actualBytes, info: info, root: root, catalog: options.Catalog, profile: profile, policySnapshot: policySnapshot, processRoot: processRoot, processAdapter: options.ProcessAdapter})
 		logger.Info("clean candidate verified",
 			"path", candidate.Path,
 			"bytes", actualBytes,
@@ -210,6 +222,9 @@ func cleanWithContextAndOperations(ctx context.Context, candidates []Candidate, 
 			return result, err
 		}
 		deleted, issue := quarantineAndDeleteWithContext(ctx, item, operations)
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
 		if issue != nil {
 			result.addIssue(item.candidate, *issue)
 			logger.Warn("clean candidate outcome",
@@ -239,6 +254,31 @@ func cleanWithContextAndOperations(ctx context.Context, candidates []Candidate, 
 		"failed", result.FailedCandidates,
 	)
 	return result, nil
+}
+
+func recheckProcessActivity(ctx context.Context, adapter process.Adapter, projectRoot, scanRoot string, bytes int64) *CleanIssue {
+	if err := ctx.Err(); err != nil {
+		return &CleanIssue{Status: "skipped", Reason: "cleanup canceled before process activity could be verified", Bytes: bytes}
+	}
+	if !pathWithinRoot(projectRoot, scanRoot) {
+		return &CleanIssue{Status: "skipped", Reason: "project process activity could not be verified; candidate kept", Bytes: bytes}
+	}
+	evidence, err := adapter.Inspect(ctx, projectRoot)
+	if err != nil {
+		return &CleanIssue{Status: "skipped", Reason: "project process activity could not be verified; candidate kept", Bytes: bytes}
+	}
+	if err := ctx.Err(); err != nil {
+		return &CleanIssue{Status: "skipped", Reason: "cleanup canceled before process activity could be verified", Bytes: bytes}
+	}
+	evidence = evidence.Normalize()
+	if evidence.State != process.StateInactive {
+		reason := "project process activity could not be verified; candidate kept"
+		if evidence.State == process.StateActive {
+			reason = "active project process detected; candidate kept"
+		}
+		return &CleanIssue{Status: "skipped", Reason: reason, Bytes: bytes}
+	}
+	return nil
 }
 
 // quarantineAndDelete atomically detaches a candidate from its public path by
@@ -294,6 +334,29 @@ func quarantineAndDeleteWithContext(ctx context.Context, item verifiedCandidate,
 			issue.Reason += fmt.Sprintf("; empty quarantine cleanup: %v", cleanupErr)
 		}
 		return false, issue
+	}
+	adapter := item.processAdapter
+	if adapter == nil {
+		adapter = process.NewAdapter()
+	}
+	projectRoot := item.processRoot
+	if projectRoot == "" {
+		projectRoot = item.candidate.Group
+	}
+	if projectRoot == "" {
+		projectRoot = item.root
+	}
+	if processIssue := recheckProcessActivity(ctx, adapter, projectRoot, item.root, item.candidate.Bytes); processIssue != nil {
+		if cleanupErr := operations.remove(quarantineDir); cleanupErr != nil {
+			processIssue.Reason += fmt.Sprintf("; empty quarantine cleanup: %v", cleanupErr)
+		}
+		return false, processIssue
+	}
+	if err := ctx.Err(); err != nil {
+		if cleanupErr := operations.remove(quarantineDir); cleanupErr != nil {
+			return false, &CleanIssue{Status: "skipped", Reason: fmt.Sprintf("%v; empty quarantine cleanup: %v", err, cleanupErr), Bytes: item.actualBytes, QuarantinePath: quarantinePath}
+		}
+		return false, &CleanIssue{Status: "skipped", Reason: err.Error(), Bytes: item.actualBytes}
 	}
 	if err := operations.rename(item.candidate.Path, quarantinePath); err != nil {
 		reason := fmt.Sprintf("quarantine rename: %v", err)
