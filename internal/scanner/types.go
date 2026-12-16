@@ -34,6 +34,8 @@ type Candidate struct {
 	Path             string
 	Group            string
 	Bytes            int64
+	ActivityState    process.State    `json:"activity_state,omitempty"`
+	RegenerationCost RegenerationCost `json:"regeneration_cost,omitempty"`
 	Description      string
 	SafetyNote       string
 	RiskLevel        string
@@ -93,6 +95,7 @@ type Report struct {
 	GroupSummaries            []GroupSummary
 	SelectedCategorySummaries []CategorySummary
 	SelectedGroupSummaries    []GroupSummary
+	TargetPlan                *TargetPlanSummary `json:"target_plan,omitempty"`
 	DeletedBytes              int64
 	ExpectedDeletedBytes      int64
 	VerifiedDeletedBytes      int64
