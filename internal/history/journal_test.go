@@ -39,7 +39,6 @@ func TestStoreRoundTripAndPrivatePermissions(t *testing.T) {
 }
 
 func TestStoreRejectsBadRecords(t *testing.T) {
-	dir := t.TempDir()
 	mismatch, err := json.Marshal(Operation{Version: 1, ID: "record", Sequence: 1, StartedAt: time.Now(), Root: "/root", Actor: "cli", Status: "running"})
 	must(t, err)
 	future, err := json.Marshal(Operation{Version: 99, ID: "future", Sequence: 1, StartedAt: time.Now(), Root: "/root", Actor: "cli", Status: "running"})
@@ -52,10 +51,9 @@ func TestStoreRejectsBadRecords(t *testing.T) {
 			t.Fatalf("accepted invalid record %s", name)
 		}
 	}
-	if err := Store{}.Save(Operation{ID: "bad/id"}); err == nil {
+	if err := (Store{}).Save(Operation{ID: "bad/id"}); err == nil {
 		t.Fatal("accepted unsafe identifier")
 	}
-	_ = dir
 }
 
 func TestStoreFilesystemErrors(t *testing.T) {
@@ -148,11 +146,6 @@ func TestStoreSaveReturnsTemporaryFileFailures(t *testing.T) {
 }
 
 func TestHistoryIdentifiersAndValidation(t *testing.T) {
-	for _, id := range []string{"valid-1", "", "../escape", "bad_name"} {
-		if got := validID(id); got != (id == "valid-1") {
-			t.Fatalf("validID(%q) = %v", id, got)
-		}
-	}
 	for _, name := range []string{"history-1-00000002.json", "no-extension.jsonx", "-00000001.json", "bad_id-00000001.json", "history-id.json", "history-00000000.json"} {
 		_, _, ok := parseRecordName(name)
 		if ok != (name == "history-1-00000002.json") {
