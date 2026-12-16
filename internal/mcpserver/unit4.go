@@ -34,18 +34,8 @@ func registerUnit4Tools(server *mcp.Server, root string) {
 			if ctx.Err() != nil { return nil, classifyOutput{}, errors.New("request canceled") }
 			return nil, classifyOutput{}, errors.New("classification failed")
 		}
-		summaries := make([]artifacts.VerdictSummary, 0, len(report.Summaries))
-		for _, summary := range report.Summaries { if summary.Count > 0 { summaries = append(summaries, summary) } }
-		output := classifyOutput{RemoteVerificationPerformed: false,
-			Entries: make([]classifyEntry, 0, min(len(report.Entries), maxClassifyEntries)),
-			Summaries: summaries, EntriesTruncated: len(report.Entries) > maxClassifyEntries}
-		for i, entry := range report.Entries {
-			if i >= maxClassifyEntries { break }
-			relative, err := classifyRelativePath(root, entry.Path)
-			if err != nil { output.EntriesTruncated = true; continue }
-			output.Entries = append(output.Entries, classifyEntry{Path: relative, Bytes: entry.Bytes, Verdict: entry.Verdict})
-		}
-		if err := checkResponseSize(output); err != nil { return nil, classifyOutput{}, err }
+		output, err := classifyFromReport(report, root)
+		if err != nil { return nil, classifyOutput{}, err }
 		return nil, output, nil
 	})
 }
@@ -57,4 +47,22 @@ func classifyRelativePath(root, target string) (string, error) {
 		return "", errors.New("candidate path is outside the configured root")
 	}
 	return filepath.ToSlash(relative), nil
+}
+
+func classifyFromReport(report artifacts.Report, root string) (classifyOutput, error) {
+	summaries := make([]artifacts.VerdictSummary, 0, len(report.Summaries))
+	for _, summary := range report.Summaries {
+		if summary.Count > 0 { summaries = append(summaries, summary) }
+	}
+	output := classifyOutput{RemoteVerificationPerformed: false,
+		Entries: make([]classifyEntry, 0, min(len(report.Entries), maxClassifyEntries)),
+		Summaries: summaries, EntriesTruncated: len(report.Entries) > maxClassifyEntries}
+	for i, entry := range report.Entries {
+		if i >= maxClassifyEntries { break }
+		relative, err := classifyRelativePath(root, entry.Path)
+		if err != nil { output.EntriesTruncated = true; continue }
+		output.Entries = append(output.Entries, classifyEntry{Path: relative, Bytes: entry.Bytes, Verdict: entry.Verdict})
+	}
+	if err := checkResponseSize(output); err != nil { return classifyOutput{}, err }
+	return output, nil
 }
