@@ -85,7 +85,10 @@ analysis excludes them by default; the `classify` command remains a separate,
 read-only Git-state check. Session history, prompts, credentials, databases,
 and workspace storage are user data. Versioned agent installations are not
 cleanup candidates until a read-only inventory can resolve and keep the active
-pointer; unknown or dangling pointers keep all versions.
+pointer. The inventory is informational and never authorizes deletion; only an
+explicit symlink to one direct version directory identifies the active target.
+Missing, dangling, unsupported, out-of-root, or ambiguous pointers keep every
+version review-only.
 
 ### Generic artifact name without project evidence
 
