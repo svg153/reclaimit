@@ -88,6 +88,69 @@ func TestRunAnalyzeLoadsExplicitRulePack(t *testing.T) {
 	t.Fatalf("custom candidate missing from report: %+v", report.Candidates)
 }
 
+func TestRunCleanRevalidatesExplicitRulePackCandidates(t *testing.T) {
+	root, target, packPath := cleanRulePackFixture(t)
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"clean", "--root", root, "--format", "json", "--min-candidate-size", "1", "--rules-file", packPath, "--yes"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("clean returned %d: %s", code, stderr.String())
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("custom clean candidate remains, stat error=%v; output=%s", err, stdout.String())
+	}
+}
+
+func TestRunCleanRejectsInvalidRulePackBeforeDeletion(t *testing.T) {
+	root, target, packPath := cleanRulePackFixture(t)
+	if err := os.WriteFile(packPath, []byte(`{"version":99,"rules":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"clean", "--root", root, "--min-candidate-size", "1", "--rules-file", packPath, "--yes"}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatalf("clean accepted invalid pack: %s", stdout.String())
+	}
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("invalid pack allowed candidate data removal: %v", err)
+	}
+}
+
+func cleanRulePackFixture(t *testing.T) (root, target, packPath string) {
+	t.Helper()
+	root = t.TempDir()
+	repo := filepath.Join(root, "project")
+	mustMkdirRootTest(t, filepath.Join(repo, ".git"))
+	// #nosec G204 -- Test fixture initializes a repository under t.TempDir().
+	command := exec.Command("git", "-C", repo, "init")
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, output)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module fixture\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	target = filepath.Join(repo, "generated-data")
+	mustMkdirRootTest(t, target)
+	if err := os.WriteFile(filepath.Join(target, "data.bin"), []byte("candidate data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pack := scanner.UserRulePack{Version: scanner.UserRulePackVersion, Rules: []scanner.Rule{{
+		ID: "custom-generated", Display: "Generated data", Description: "Locally generated project data.",
+		SafetyNote: "Inspect before removal.", RiskLevel: scanner.RiskReview, Cost: "high",
+		Regeneration: "Inspect and regenerate manually.", Provenance: "test fixture",
+		Match:    scanner.RuleMatch{DirectoryNames: []string{"generated-data"}},
+		Evidence: scanner.RuleEvidence{ParentAny: []string{"go.mod"}},
+	}}}
+	encoded, err := json.Marshal(pack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packPath = filepath.Join(root, "rules.json")
+	if err := os.WriteFile(packPath, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return
+}
+
 func TestRun_Version(t *testing.T) {
 	old := Version
 	Version = "1.2.3"

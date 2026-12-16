@@ -30,12 +30,13 @@ type SelectionExclusions struct {
 }
 
 type ManifestCandidate struct {
-	Path        string    `json:"path"`
-	Group       string    `json:"group"`
-	CategoryKey string    `json:"category_key"`
-	Bytes       int64     `json:"bytes"`
-	ModifiedAt  time.Time `json:"modified_at"`
-	IsDir       bool      `json:"is_dir"`
+	Path              string    `json:"path"`
+	Group             string    `json:"group"`
+	CategoryKey       string    `json:"category_key"`
+	Bytes             int64     `json:"bytes"`
+	ModifiedAt        time.Time `json:"modified_at"`
+	IsDir             bool      `json:"is_dir"`
+	PolicyFingerprint string    `json:"policy_fingerprint,omitempty"`
 }
 
 type SelectionMismatch struct {
@@ -169,12 +170,13 @@ func NewSelectionManifest(root string, candidates []Candidate, exclusions Select
 	entries := make([]ManifestCandidate, 0, len(candidates))
 	for _, candidate := range candidates {
 		entries = append(entries, ManifestCandidate{
-			Path:        candidate.Path,
-			Group:       candidate.Group,
-			CategoryKey: candidate.CategoryKey,
-			Bytes:       candidate.Bytes,
-			ModifiedAt:  candidate.ModifiedAt,
-			IsDir:       candidate.IsDir,
+			Path:              candidate.Path,
+			Group:             candidate.Group,
+			CategoryKey:       candidate.CategoryKey,
+			Bytes:             candidate.Bytes,
+			ModifiedAt:        candidate.ModifiedAt,
+			IsDir:             candidate.IsDir,
+			PolicyFingerprint: candidate.policy,
 		})
 	}
 	return SelectionManifest{
@@ -221,7 +223,8 @@ func validateManifestCandidates(manifestRootValue string, expectedCandidates []M
 			continue
 		}
 		if currentCandidate.IsDir != expected.IsDir || currentCandidate.Bytes != expected.Bytes ||
-			currentCandidate.CategoryKey != expected.CategoryKey || !currentCandidate.ModifiedAt.Equal(expected.ModifiedAt) {
+			currentCandidate.CategoryKey != expected.CategoryKey || !currentCandidate.ModifiedAt.Equal(expected.ModifiedAt) ||
+			currentCandidate.policy != expected.PolicyFingerprint {
 			mismatches = append(mismatches, SelectionMismatch{Path: expected.Path, Status: "changed", Reason: "candidate identity, type, size, category, or modification time changed"})
 			continue
 		}

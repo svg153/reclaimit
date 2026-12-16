@@ -1,6 +1,8 @@
 package scanner
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -8,6 +10,172 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestCleanDeletesCustomCandidateFromFreshRulePackScan(t *testing.T) {
+	root, _, path, catalog, candidates := customCleanCandidate(t)
+	if len(candidates) != 1 || candidates[0].CategoryKey != "custom-generated" {
+		t.Fatalf("custom clean analysis candidates = %+v", candidates)
+	}
+	result, err := CleanWithOptions(candidates, CleanOptions{Root: root, Catalog: catalog})
+	if err != nil {
+		t.Fatalf("CleanWithOptions returned error: %v", err)
+	}
+	if result.DeletedCandidates != 1 {
+		t.Fatalf("deleted candidates = %d, want 1; result=%+v", result.DeletedCandidates, result)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("fresh custom candidate was not deleted, stat error=%v", err)
+	}
+}
+
+func TestCleanRejectsChangedCustomRulePolicy(t *testing.T) {
+	root, _, path, catalog, candidates := customCleanCandidate(t)
+	changed := cloneRuleCatalog(catalog)
+	for i := range changed.Rules {
+		if changed.Rules[i].ID == "custom-generated" {
+			changed.Rules[i].Description = "Changed after review."
+		}
+	}
+	result, err := CleanWithOptions(candidates, CleanOptions{Root: root, Catalog: changed})
+	if err != nil {
+		t.Fatalf("CleanWithOptions returned error: %v", err)
+	}
+	if result.DeletedCandidates != 0 || result.SkippedCandidates != 1 {
+		t.Fatalf("changed policy should be rejected: %+v", result)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("policy-changed candidate data was removed: %v", err)
+	}
+}
+
+func TestSelectionManifestRejectsChangedCustomRulePolicy(t *testing.T) {
+	root, _, _, catalog, candidates := customCleanCandidate(t)
+	manifest, err := NewSelectionManifest(root, candidates, SelectionExclusions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := cloneRuleCatalog(catalog)
+	for i := range changed.Rules {
+		if changed.Rules[i].ID == "custom-generated" {
+			changed.Rules[i].Description = "Changed after review."
+		}
+	}
+	report, err := AnalyzeWithOptions("clean", AnalyzeOptions{
+		Root: root, GroupMode: "depth", GroupDepth: 1, TopFiles: 10, TopGroups: 10,
+		TopEntries: 10, MinCandidateSize: 1, Catalog: changed,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected, mismatches, err := ValidateSelectionManifest(manifest, root, report.Candidates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(selected) != 0 || len(mismatches) != 1 || mismatches[0].Status != "changed" {
+		t.Fatalf("changed custom policy was not rejected by manifest validation: selected=%+v mismatches=%+v", selected, mismatches)
+	}
+}
+
+func TestCleanRejectsChangedCustomRuleEvidence(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		mutate func(t *testing.T, repo, path string)
+	}{
+		{name: "tracked", mutate: func(t *testing.T, repo, path string) {
+			gitRun(t, repo, "add", "generated-data")
+		}},
+		{name: "ignored", mutate: func(t *testing.T, repo, path string) {
+			mustWriteFile(t, filepath.Join(repo, ".gitignore"), "generated-data/\n")
+		}},
+		{name: "unknown Git state", mutate: func(t *testing.T, repo, path string) {
+			if err := os.RemoveAll(filepath.Join(repo, ".git")); err != nil {
+				t.Fatal(err)
+			}
+			mustWriteFile(t, filepath.Join(repo, ".git"), "not valid git metadata")
+		}},
+		{name: "missing project marker", mutate: func(t *testing.T, repo, path string) {
+			if err := os.Remove(filepath.Join(repo, "go.mod")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root, repo, path, catalog, candidates := customCleanCandidate(t)
+			test.mutate(t, repo, path)
+			result, err := CleanWithOptions(candidates, CleanOptions{Root: root, Catalog: catalog})
+			if err != nil {
+				t.Fatalf("CleanWithOptions returned error: %v", err)
+			}
+			if result.DeletedCandidates != 0 || result.SkippedCandidates != 1 {
+				t.Fatalf("changed evidence should be rejected: %+v", result)
+			}
+			if _, err := os.Stat(path); err != nil {
+				t.Fatalf("evidence-changed candidate data was removed: %v", err)
+			}
+		})
+	}
+}
+
+func TestCleanHonorsCanceledContextDuringCustomEvidenceCheck(t *testing.T) {
+	root, _, path, catalog, candidates := customCleanCandidate(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	result, err := CleanWithContext(ctx, candidates, CleanOptions{Root: root, Catalog: catalog})
+	if err == nil || result.DeletedCandidates != 0 {
+		t.Fatalf("canceled custom clean = (%+v, %v), want no deletion and cancellation error", result, err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("canceled clean removed candidate data: %v", err)
+	}
+}
+
+func customCleanCandidate(t *testing.T) (root, repo, path string, catalog RuleCatalog, candidates []Candidate) {
+	t.Helper()
+	root = t.TempDir()
+	repo = filepath.Join(root, "project")
+	mustMkdir(t, filepath.Join(repo, ".git"))
+	gitRun(t, repo, "init")
+	mustWriteFile(t, filepath.Join(repo, "go.mod"), "module fixture\n")
+	path = filepath.Join(repo, "generated-data")
+	mustMkdir(t, path)
+	mustWriteFile(t, filepath.Join(path, "data.bin"), "candidate data")
+	pack := UserRulePack{Version: UserRulePackVersion, Rules: []Rule{{
+		ID: "custom-generated", Display: "Generated data", Description: "Locally generated project data.",
+		SafetyNote: "Inspect before removal.", RiskLevel: RiskReview, Cost: "high",
+		Regeneration: "Inspect and regenerate manually.", Provenance: "test fixture",
+		Match:    RuleMatch{DirectoryNames: []string{"generated-data"}},
+		Evidence: RuleEvidence{ParentAny: []string{"go.mod"}},
+	}}}
+	data, err := json.Marshal(pack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packPath := filepath.Join(root, "rules.json")
+	if err := os.WriteFile(packPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err = LoadUserRulePack(packPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := AnalyzeWithOptions("clean", AnalyzeOptions{
+		Root: root, GroupMode: "depth", GroupDepth: 1, TopFiles: 10, TopGroups: 10,
+		TopEntries: 10, MinCandidateSize: 1, Catalog: catalog,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidates = report.SelectedCandidates
+	return
+}
+
+func cloneRuleCatalog(catalog RuleCatalog) RuleCatalog {
+	cloned := RuleCatalog{Version: catalog.Version, Rules: make([]Rule, len(catalog.Rules))}
+	for i, rule := range catalog.Rules {
+		cloned.Rules[i] = cloneRule(rule)
+	}
+	return cloned
+}
 
 func TestCleanRemovesCandidates(t *testing.T) {
 	root := t.TempDir()

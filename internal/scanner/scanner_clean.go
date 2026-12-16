@@ -14,9 +14,10 @@ import (
 )
 
 type CleanOptions struct {
-	DryRun bool
-	Logger *slog.Logger
-	Root   string
+	DryRun  bool
+	Logger  *slog.Logger
+	Root    string
+	Catalog RuleCatalog
 }
 
 type CleanIssue struct {
@@ -45,6 +46,7 @@ type verifiedCandidate struct {
 	actualBytes int64
 	info        os.FileInfo
 	root        string
+	catalog     RuleCatalog
 }
 
 type cleanOperations struct {
@@ -88,10 +90,24 @@ func DryRun(candidates []Candidate) (int64, error) {
 // candidate outcome, and verifies that successful deletions removed the path.
 // DryRun uses the same preflight and reporting path without deleting anything.
 func CleanWithOptions(candidates []Candidate, options CleanOptions) (CleanResult, error) {
-	return cleanWithOperations(candidates, options, defaultCleanOperations)
+	return CleanWithContext(context.Background(), candidates, options)
 }
 
 func cleanWithOperations(candidates []Candidate, options CleanOptions, operations cleanOperations) (CleanResult, error) {
+	return cleanWithContextAndOperations(context.Background(), candidates, options, operations)
+}
+
+func CleanWithContext(ctx context.Context, candidates []Candidate, options CleanOptions) (CleanResult, error) {
+	return cleanWithContextAndOperations(ctx, candidates, options, defaultCleanOperations)
+}
+
+func cleanWithContextAndOperations(ctx context.Context, candidates []Candidate, options CleanOptions, operations cleanOperations) (CleanResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if options.Catalog.Version == 0 {
+		options.Catalog = BuiltInRuleCatalog()
+	}
 	logger := options.Logger
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -106,6 +122,9 @@ func cleanWithOperations(candidates []Candidate, options CleanOptions, operation
 
 	// Preflight every candidate before deleting any candidate.
 	for _, candidate := range normalized {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
 		rootValue := options.Root
 		if rootValue == "" {
 			rootValue = candidate.root
@@ -123,10 +142,13 @@ func cleanWithOperations(candidates []Candidate, options CleanOptions, operation
 			if err != nil || scannedRoot != root {
 				issue = &CleanIssue{Status: "skipped", Reason: "candidate scan root changed", Bytes: candidate.Bytes}
 			} else {
-				actualBytes, info, issue = verifyCandidateAtRoot(candidate, root)
+				actualBytes, info, issue = verifyCandidateAtRoot(ctx, candidate, root, options.Catalog)
 			}
 		} else {
-			actualBytes, info, issue = verifyCandidateAtRoot(candidate, root)
+			actualBytes, info, issue = verifyCandidateAtRoot(ctx, candidate, root, options.Catalog)
+		}
+		if err := ctx.Err(); err != nil {
+			return result, err
 		}
 		if issue != nil {
 			result.addIssue(candidate, *issue)
@@ -139,7 +161,7 @@ func cleanWithOperations(candidates []Candidate, options CleanOptions, operation
 		}
 		result.VerifiedBytes += actualBytes
 		candidate.root = root
-		verified = append(verified, verifiedCandidate{candidate: candidate, actualBytes: actualBytes, info: info, root: root})
+		verified = append(verified, verifiedCandidate{candidate: candidate, actualBytes: actualBytes, info: info, root: root, catalog: options.Catalog})
 		logger.Info("clean candidate verified",
 			"path", candidate.Path,
 			"bytes", actualBytes,
@@ -158,7 +180,10 @@ func cleanWithOperations(candidates []Candidate, options CleanOptions, operation
 	}
 
 	for _, item := range verified {
-		deleted, issue := quarantineAndDelete(item, operations)
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
+		deleted, issue := quarantineAndDeleteWithContext(ctx, item, operations)
 		if issue != nil {
 			result.addIssue(item.candidate, *issue)
 			logger.Warn("clean candidate outcome",
@@ -195,7 +220,14 @@ func cleanWithOperations(candidates []Candidate, options CleanOptions, operation
 // checked again after the rename; changed data is left recoverable instead of
 // being recursively deleted.
 func quarantineAndDelete(item verifiedCandidate, operations cleanOperations) (bool, *CleanIssue) {
-	actualBytes, currentInfo, issue := verifyCandidateAtRoot(item.candidate, item.root)
+	if item.catalog.Version == 0 {
+		item.catalog = BuiltInRuleCatalog()
+	}
+	return quarantineAndDeleteWithContext(context.Background(), item, operations)
+}
+
+func quarantineAndDeleteWithContext(ctx context.Context, item verifiedCandidate, operations cleanOperations) (bool, *CleanIssue) {
+	actualBytes, currentInfo, issue := verifyCandidateAtRoot(ctx, item.candidate, item.root, item.catalog)
 	if issue != nil {
 		return false, issue
 	}
@@ -225,7 +257,13 @@ func quarantineAndDelete(item verifiedCandidate, operations cleanOperations) (bo
 	}
 	// Repeat admission immediately before detaching the candidate. A marker,
 	// Git index, ignore rule, or ancestor may have changed since preflight.
-	if _, _, issue := verifyCandidateAtRoot(item.candidate, item.root); issue != nil {
+	if err := ctx.Err(); err != nil {
+		if cleanupErr := operations.remove(quarantineDir); cleanupErr != nil {
+			return false, &CleanIssue{Status: "failed", Reason: fmt.Sprintf("%v; empty quarantine cleanup: %v", err, cleanupErr), Bytes: item.actualBytes, QuarantinePath: quarantinePath}
+		}
+		return false, &CleanIssue{Status: "skipped", Reason: err.Error(), Bytes: item.actualBytes}
+	}
+	if _, _, issue := verifyCandidateAtRoot(ctx, item.candidate, item.root, item.catalog); issue != nil {
 		if cleanupErr := operations.remove(quarantineDir); cleanupErr != nil {
 			issue.Reason += fmt.Sprintf("; empty quarantine cleanup: %v", cleanupErr)
 		}
@@ -326,11 +364,18 @@ func verifyCandidate(candidate Candidate) (int64, os.FileInfo, *CleanIssue) {
 	return verifyCandidateContents(candidate)
 }
 
-func verifyCandidateAtRoot(candidate Candidate, root string) (int64, os.FileInfo, *CleanIssue) {
+func verifyCandidateAtRoot(ctx context.Context, candidate Candidate, root string, catalog RuleCatalog) (int64, os.FileInfo, *CleanIssue) {
 	if issue := validateCandidateScope(candidate, root); issue != nil {
 		return 0, nil, issue
 	}
-	if root != "" && categoryRequiresEvidence(candidate.CategoryKey) && !hasCategoryEvidence(context.Background(), candidate.Path, candidate.CategoryKey, root) {
+	if err := ctx.Err(); err != nil {
+		return 0, nil, &CleanIssue{Status: "skipped", Reason: err.Error(), Bytes: candidate.Bytes}
+	}
+	rule, ruleExists := ruleByID(catalog, candidate.CategoryKey)
+	if isCustomRuleID(candidate.CategoryKey) && (isProtectedUserDataPath(candidate.Path) || !ruleExists || candidate.policy == "" || candidate.policy != ruleFingerprint(rule)) {
+		return 0, nil, &CleanIssue{Status: "skipped", Reason: "custom rule policy changed since selection", Bytes: candidate.Bytes}
+	}
+	if root != "" && ruleExists && ruleNeedsEvidence(rule.Evidence) && !hasCategoryEvidenceInCatalog(ctx, candidate.Path, candidate.CategoryKey, root, catalog) {
 		return 0, nil, &CleanIssue{Status: "skipped", Reason: "project or Git evidence changed since selection", Bytes: candidate.Bytes}
 	}
 	return verifyCandidateContents(candidate)
