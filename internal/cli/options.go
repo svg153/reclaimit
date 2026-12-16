@@ -89,13 +89,26 @@ func ParseConfig(args []string) (Options, error) {
 	if len(args) > 0 {
 		switch args[0] {
 		case "history":
-			if len(args) < 2 { return cfg, errors.New("history requires list or show") }
+			if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
+				cfg.Command, cfg.HelpTopic = "help", "history"
+				return cfg, nil
+			}
+			if len(args) < 2 {
+				return cfg, errors.New("history requires list or show")
+			}
 			switch args[1] {
-			case "list": cfg.Command = "history-list"; args = args[2:]
+			case "list":
+				cfg.Command = "history-list"
+				args = args[2:]
 			case "show":
-				if len(args) == 3 && (args[2] == "-h" || args[2] == "--help") { cfg.Command, cfg.HelpTopic = "help", "history-show"; return cfg, nil }
-				cfg.Command = "history-show"; args = args[2:]
-			default: return cfg, fmt.Errorf("unsupported history subcommand %q", args[1])
+				if len(args) == 3 && (args[2] == "-h" || args[2] == "--help") {
+					cfg.Command, cfg.HelpTopic = "help", "history-show"
+					return cfg, nil
+				}
+				cfg.Command = "history-show"
+				args = args[2:]
+			default:
+				return cfg, fmt.Errorf("unsupported history subcommand %q", args[1])
 			}
 		case "rules":
 			if len(args) < 2 {
@@ -194,7 +207,9 @@ func ParseConfig(args []string) (Options, error) {
 	}
 
 	fs.StringVar(&cfg.Root, "root", cfg.Root, "path to scan")
-	fs.StringVar(&cfg.HistoryID, "id", "", "cleanup history operation ID (history show)")
+	if cfg.Command == "history-show" {
+		fs.StringVar(&cfg.HistoryID, "id", "", "cleanup history operation ID")
+	}
 	fs.StringVar(&cfg.Format, "format", cfg.Format, "output format: plain, markdown or json")
 	fs.StringVar(&cfg.GroupMode, "group-mode", cfg.GroupMode, "group candidates by repo or depth")
 	fs.IntVar(&cfg.GroupDepth, "group-depth", cfg.GroupDepth, "depth to use when group-mode=depth")

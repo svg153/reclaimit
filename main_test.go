@@ -1606,3 +1606,94 @@ func TestRun_ClassifyWritesOutputFile(t *testing.T) {
 		t.Fatalf("report file is not valid JSON: %v", err)
 	}
 }
+
+
+func TestRunHistoryPlainOutputAndWriterFailures(t *testing.T) {
+	configRoot := t.TempDir()
+	if runtime.GOOS == "windows" {
+		t.Setenv("AppData", configRoot)
+	} else {
+		t.Setenv("XDG_CONFIG_HOME", configRoot)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"history", "list"}, &stdout, &stderr); code != 0 ||
+		!strings.Contains(stdout.String(), "No cleanup history records") {
+		t.Fatalf("empty history list code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+
+	root := filepath.Join(t.TempDir(), "private-project")
+	operation, err := history.NewOperation(root, "", "cli", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	operation.Status = history.StatusComplete
+	operation.Items = []history.Item{{
+		ID: "item-2", Path: filepath.Join(root, "cache"),
+		QuarantinePath: filepath.Join(root, ".quarantine", "cache"),
+		Status: history.StatusDeleted, Bytes: 24, Measured: true,
+	}}
+	directory, err := history.DefaultDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (history.Store{Directory: directory}).Save(operation); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout.Reset()
+	if code := Run([]string{"history", "list"}, &stdout, &stderr); code != 0 ||
+		!strings.Contains(stdout.String(), operation.ID) || strings.Contains(stdout.String(), root) {
+		t.Fatalf("plain history list code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	if code := Run([]string{"history", "show", "--id", operation.ID}, &stdout, &stderr); code != 0 ||
+		!strings.Contains(stdout.String(), operation.Items[0].QuarantinePath) {
+		t.Fatalf("plain history show code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	if code := Run([]string{"history", "show", "--id", operation.ID, "--anonymous"}, &stdout, &stderr); code != 0 ||
+		strings.Contains(stdout.String(), root) || strings.Contains(stdout.String(), "quarantine") {
+		t.Fatalf("anonymous plain history show code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+	if code := Run([]string{"history", "list"}, failingWriter{}, &stderr); code != 1 {
+		t.Fatalf("history list writer failure code=%d", code)
+	}
+	if code := Run([]string{"history", "list", "--format", "json"}, failingWriter{}, &stderr); code != 1 {
+		t.Fatalf("JSON history list writer failure code=%d", code)
+	}
+	if code := Run([]string{"history", "show", "--id", operation.ID}, failingWriter{}, &stderr); code != 1 {
+		t.Fatalf("history show writer failure code=%d", code)
+	}
+	if code := Run([]string{"history", "show", "--id", operation.ID, "--format", "json"}, failingWriter{}, &stderr); code != 1 {
+		t.Fatalf("JSON history show writer failure code=%d", code)
+	}
+}
+
+func TestRunHistoryUnavailableAndNotFoundErrors(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows accepts relative AppData values")
+	}
+	t.Setenv("XDG_CONFIG_HOME", "relative")
+	var stderr bytes.Buffer
+	if code := Run([]string{"history", "list"}, io.Discard, &stderr); code != 1 ||
+		!strings.Contains(stderr.String(), "user configuration directory") {
+		t.Fatalf("history list unavailable code=%d err=%q", code, stderr.String())
+	}
+	stderr.Reset()
+	if code := Run([]string{"history", "list", "--anonymous"}, io.Discard, &stderr); code != 1 ||
+		stderr.String() != "error: cleanup history unavailable\n" {
+		t.Fatalf("anonymous history error code=%d err=%q", code, stderr.String())
+	}
+
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	stderr.Reset()
+	if code := Run([]string{"history", "show", "--id", "missing"}, io.Discard, &stderr); code != 1 ||
+		!strings.Contains(stderr.String(), "not found") {
+		t.Fatalf("missing history record code=%d err=%q", code, stderr.String())
+	}
+	stderr.Reset()
+	if code := Run([]string{"history", "show", "--id", "missing", "--anonymous"}, io.Discard, &stderr); code != 1 ||
+		stderr.String() != "error: cleanup history unavailable\n" {
+		t.Fatalf("anonymous missing record code=%d err=%q", code, stderr.String())
+	}
+}
