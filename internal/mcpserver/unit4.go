@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/svg153/reclaimit/internal/artifacts"
@@ -126,7 +127,7 @@ func registerUnit4Tools(server *mcp.Server, root string) {
 func planRelativePath(root, target string) (string, error) {
 	relative, err := filepath.Rel(root, target)
 	if err != nil || filepath.IsAbs(relative) || relative == "." || relative == ".." ||
-		len(relative) > maxListPathBytes || len(relative) > 0 && relative[:2] == ".."+string(filepath.Separator) {
+		len(relative) > maxListPathBytes || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
 		return "", errors.New("candidate path is outside the configured root")
 	}
 	return filepath.ToSlash(relative), nil
