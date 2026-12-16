@@ -144,18 +144,12 @@ func sarifResultURI(result sarifResult) string {
 }
 
 func sarifRelativeURI(root, candidate string) (string, bool) {
-	if root == "" || candidate == "" {
+	if root == "" || candidate == "" || !filepath.IsAbs(root) || !filepath.IsAbs(candidate) {
 		return "", false
 	}
-	rootAbs, err := filepath.Abs(root)
-	if err != nil {
-		return "", false
-	}
-	candidateAbs, err := filepath.Abs(candidate)
-	if err != nil {
-		return "", false
-	}
-	relative, err := filepath.Rel(rootAbs, candidateAbs)
+	root = filepath.Clean(root)
+	candidate = filepath.Clean(candidate)
+	relative, err := filepath.Rel(root, candidate)
 	if err != nil {
 		return "", false
 	}
