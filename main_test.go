@@ -1757,7 +1757,6 @@ func TestRunHistoryRestoreMovesSelectedQuarantine(t *testing.T) {
 	if _, err := os.Lstat(source); !os.IsNotExist(err) {
 		t.Fatalf("quarantine source remains: %v", err)
 	}
-	stderr.Reset()
 	if code := Run(args, io.Discard, &stderr); code == 0 {
 		t.Fatal("restoring the same item twice unexpectedly succeeded")
 	}
