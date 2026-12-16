@@ -14,6 +14,9 @@ import (
 )
 
 var exitProcess = os.Exit
+var serveMCP = func(ctx context.Context, server *mcp.Server, transport mcp.Transport) error {
+	return server.Run(ctx, transport)
+}
 
 type writerCloser struct{ io.Writer }
 
@@ -48,7 +51,7 @@ func run(args []string, input io.Reader, output, diagnostics io.Writer) int {
 		Writer:       writerCloser{output},
 		MaxLineLength: 1 << 20,
 	}
-	if err := server.Run(ctx, transport); err != nil {
+	if err := serveMCP(ctx, server, transport); err != nil {
 		fmt.Fprintf(diagnostics, "mcp server stopped: %v\n", err)
 		return 1
 	}
