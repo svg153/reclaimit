@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -12,25 +13,44 @@ import (
 	"github.com/svg153/reclaimit/internal/mcpserver"
 )
 
+var exitProcess = os.Exit
+
+type writerCloser struct{ io.Writer }
+
+func (writerCloser) Close() error { return nil }
+
 func main() {
-	root := flag.String("root", "", "existing directory available to ReclaimIt tools (required)")
-	flag.CommandLine.SetOutput(os.Stderr)
-	flag.Parse()
-	if *root == "" {
-		fmt.Fprintln(os.Stderr, "error: --root is required")
-		os.Exit(2)
+	exitProcess(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+func run(args []string, input io.Reader, output, diagnostics io.Writer) int {
+	flags := flag.NewFlagSet("reclaimit-mcp", flag.ContinueOnError)
+	flags.SetOutput(diagnostics)
+	root := flags.String("root", "", "existing directory available to ReclaimIt tools (required)")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if *root == "" || flags.NArg() != 0 {
+		fmt.Fprintln(diagnostics, "error: provide exactly one --root directory")
+		return 2
 	}
 
 	server, err := mcpserver.NewServer(*root)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(2)
+		fmt.Fprintf(diagnostics, "error: %v\n", err)
+		return 2
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := server.Run(ctx, &mcp.StdioTransport{MaxLineLength: 1 << 20}); err != nil {
-		fmt.Fprintf(os.Stderr, "mcp server stopped: %v\n", err)
-		os.Exit(1)
+	transport := &mcp.IOTransport{
+		Reader:       io.NopCloser(input),
+		Writer:       writerCloser{output},
+		MaxLineLength: 1 << 20,
 	}
+	if err := server.Run(ctx, transport); err != nil {
+		fmt.Fprintf(diagnostics, "mcp server stopped: %v\n", err)
+		return 1
+	}
+	return 0
 }
