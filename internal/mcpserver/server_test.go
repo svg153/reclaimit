@@ -66,7 +66,7 @@ func TestServerProtocolBootstrapRejectsUnknownTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list tools: %v", err)
 	}
-	var names []string
+	names := make([]string, 0, len(tools.Tools))
 	for _, tool := range tools.Tools {
 		names = append(names, tool.Name)
 	}
@@ -197,7 +197,6 @@ func TestServerProtocolOverviewAndListTools(t *testing.T) {
 	}
 }
 
-
 func TestOverviewFromReportCapsCategories(t *testing.T) {
 	summaries := make([]scanner.CategorySummary, maxCategories+2)
 	for i := range summaries {
@@ -244,6 +243,39 @@ func TestScanBudgetErrorIsSafeAndReturnsNoReport(t *testing.T) {
 	}
 	if !reflect.DeepEqual(report, scanner.Report{}) {
 		t.Fatalf("budget error returned partial report: %+v", report)
+	}
+}
+
+
+func TestListFromReportRejectsUnsafeAndOversizedPaths(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside")
+	if _, err := listFromReport(scanner.Report{Candidates: []scanner.Candidate{{Path: outside}}}, root); err == nil {
+		t.Fatal("out-of-root candidate was accepted")
+	}
+
+	longPath := filepath.Join(root, strings.Repeat("x", maxListPathBytes+1))
+	output, err := listFromReport(scanner.Report{Candidates: []scanner.Candidate{{Path: longPath}}}, root)
+	if err != nil {
+		t.Fatalf("long relative path: %v", err)
+	}
+	if len(output.Items) != 0 || !output.ItemsTruncated {
+		t.Fatalf("long path output=%+v, want omitted item with truncation marker", output)
+	}
+}
+
+func TestScanErrorsAreSafe(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	report, err := scanWithLimit(ctx, t.TempDir(), maxScanEntries)
+	if err == nil || err.Error() != "request canceled" || !reflect.DeepEqual(report, scanner.Report{}) {
+		t.Fatalf("canceled scan report=%+v err=%v, want safe cancellation and no report", report, err)
+	}
+
+	missing := filepath.Join(t.TempDir(), "missing")
+	report, err = scanWithLimit(context.Background(), missing, maxScanEntries)
+	if err == nil || err.Error() != "scan failed" || strings.Contains(err.Error(), missing) || !reflect.DeepEqual(report, scanner.Report{}) {
+		t.Fatalf("failed scan report=%+v err=%v, want generic refusal and no report", report, err)
 	}
 }
 
