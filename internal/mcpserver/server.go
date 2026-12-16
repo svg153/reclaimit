@@ -19,9 +19,9 @@ const (
 	maxScanWorkers              = 4
 	maxListItems                = 100
 	maxCategories               = 32
-	maxResponseBytes            = 32 * 1024
-	maxStructuredBytes          = (maxResponseBytes - 1024) / 2
-	maxListPathBytes            = 64
+	maxResponseBytes   = 32 * 1024
+	maxStructuredBytes = (maxResponseBytes - 1024) / 2
+	maxListPathBytes   = 64
 )
 
 type overviewInput struct{}
@@ -34,12 +34,12 @@ type categoryOverview struct {
 }
 
 type overviewOutput struct {
-	CandidateCount      int                `json:"candidate_count"`
-	CandidateBytes      int64              `json:"candidate_bytes"`
-	AvailableBytes      int64              `json:"available_bytes"`
-	Categories          []categoryOverview `json:"categories"`
-	CategoriesTruncated bool               `json:"categories_truncated"`
-	DepthTruncated      bool               `json:"depth_truncated"`
+	CandidateCount       int                `json:"candidate_count"`
+	CandidateBytes       int64              `json:"candidate_bytes"`
+	AvailableBytes       int64              `json:"available_bytes"`
+	Categories           []categoryOverview `json:"categories"`
+	CategoriesTruncated  bool               `json:"categories_truncated"`
+	DepthTruncated       bool               `json:"depth_truncated"`
 	TruncatedDirectories int64              `json:"truncated_directories"`
 }
 
