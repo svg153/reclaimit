@@ -165,8 +165,12 @@ func TestHistoryIdentifiersAndValidation(t *testing.T) {
 
 func TestStorePruneRejectsNonDirectory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history")
-	if err := os.WriteFile(path, []byte("block"), 0o600); err != nil { t.Fatal(err) }
-	if err := (Store{Directory: path}).prune(); err == nil { t.Fatal("prune accepted a regular file") }
+	if err := os.WriteFile(path, []byte("block"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := (Store{Directory: path}).prune(); err == nil {
+		t.Fatal("prune accepted a regular file")
+	}
 }
 
 func TestNewOperationReportsIdentifierFailure(t *testing.T) {
@@ -180,9 +184,13 @@ func TestNewOperationReportsIdentifierFailure(t *testing.T) {
 }
 
 func TestDefaultDirectoryRejectsRelativeConfigPath(t *testing.T) {
-	if runtime.GOOS == "windows" { t.Skip("Windows uses APPDATA") }
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows uses APPDATA")
+	}
 	t.Setenv("XDG_CONFIG_HOME", "relative")
-	if _, err := DefaultDirectory(); err == nil { t.Fatal("relative config path was accepted") }
+	if _, err := DefaultDirectory(); err == nil {
+		t.Fatal("relative config path was accepted")
+	}
 }
 
 func TestHistoryOperationDefaultsAndValidation(t *testing.T) {
