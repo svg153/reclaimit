@@ -723,7 +723,6 @@ func runHistoryCommand(cfg cli.Options, stdout, stderr io.Writer) int {
 	return 0
 }
 
-
 func restoreHistoryItem(store history.Store, operationID, itemID, destination string) error {
 	operation, err := store.Load(operationID)
 	if err != nil {
