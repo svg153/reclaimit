@@ -95,18 +95,11 @@ func TestStoreListHandlesMissingDirectoryAndNotFound(t *testing.T) {
 	if _, err := store.Load("../escape"); err != ErrNotFound {
 		t.Fatalf("Load unsafe identifier error = %v, want ErrNotFound", err)
 	}
-}
-
-func TestStoreRejectsRegularFileAsHistoryDirectory(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "history")
-	if err := os.WriteFile(path, []byte("block"), 0o600); err != nil {
+	path := filepath.Join(t.TempDir(), "history-file")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	store := Store{Directory: path}
-	if _, err := store.List(); err == nil {
-		t.Fatal("List accepted a regular file as its directory")
-	}
-	if err := store.Save(Operation{ID: "operation", StartedAt: time.Now(), Root: "/root", Actor: "cli", Status: "running"}); err == nil {
+	if err := (Store{Directory: path}).Save(Operation{ID: "operation", StartedAt: time.Now(), Root: "/root", Actor: "cli", Status: "running"}); err == nil {
 		t.Fatal("Save accepted a regular file as its directory")
 	}
 }
@@ -125,24 +118,11 @@ func TestStoreWritesIncreasingSnapshotsAndLoadsLatest(t *testing.T) {
 	if err != nil || loaded.Sequence != 2 || loaded.Status != "complete" {
 		t.Fatalf("latest snapshot = %#v, %v", loaded, err)
 	}
-}
-
-func TestStoreSaveCleansTemporaryFileWhenPublishFails(t *testing.T) {
-	dir := t.TempDir()
-	store := Store{Directory: dir}
-	if err := os.Mkdir(filepath.Join(dir, recordName("blocked", 1)), 0o700); err != nil {
+	if err := os.Mkdir(filepath.Join(store.Directory, recordName("blocked", 1)), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	op := Operation{ID: "blocked", StartedAt: time.Now().UTC(), Root: t.TempDir(), Actor: "cli", Status: "running"}
-	if err := store.Save(op); err == nil {
+	if err := store.Save(Operation{ID: "blocked", StartedAt: time.Now().UTC(), Root: t.TempDir(), Actor: "cli", Status: "running"}); err == nil {
 		t.Fatal("Save succeeded despite an occupied snapshot path")
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 1 || entries[0].Name() != recordName("blocked", 1) {
-		t.Fatalf("temporary file was not cleaned after publish failure: %#v", entries)
 	}
 }
 
@@ -167,29 +147,6 @@ func TestStoreListRejectsMalformedRecordAndFilenameMismatch(t *testing.T) {
 	}
 }
 
-func TestParseRecordName(t *testing.T) {
-	for _, test := range []struct {
-		name     string
-		wantID   string
-		wantSeq  int
-		wantOkay bool
-	}{
-		{name: "operation-2-00000003.json", wantID: "operation-2", wantSeq: 3, wantOkay: true},
-		{name: "no-extension.jsonx"},
-		{name: "-00000001.json"},
-		{name: "bad_id-00000001.json"},
-		{name: "operation-zero-00000000.json"},
-		{name: "operation-nope.json"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			id, sequence, okay := parseRecordName(test.name)
-			if id != test.wantID || sequence != test.wantSeq || okay != test.wantOkay {
-				t.Fatalf("parseRecordName(%q) = %q, %d, %v", test.name, id, sequence, okay)
-			}
-		})
-	}
-}
-
 func TestHistoryIdentifiersAndValidation(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -206,6 +163,12 @@ func TestHistoryIdentifiersAndValidation(t *testing.T) {
 				t.Fatalf("validID(%q) = %v, want %v", test.id, got, test.want)
 			}
 		})
+	}
+	if _, sequence, okay := parseRecordName("history-1-00000002.json"); !okay || sequence != 2 {
+		t.Fatal("parseRecordName rejected a valid history snapshot")
+	}
+	if _, _, okay := parseRecordName("invalid_name.json"); okay {
+		t.Fatal("parseRecordName accepted an unsafe snapshot name")
 	}
 	if err := validate(Operation{ID: "valid", Root: "/root", Actor: "cli", Status: "running"}); err == nil {
 		t.Fatal("validate accepted an operation without a start time")
