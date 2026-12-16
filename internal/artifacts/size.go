@@ -8,7 +8,6 @@ import (
 	"sync"
 )
 
-const defaultMaxEntries int64 = 20_000
 const directoryChunk = 64
 
 var ErrTraversalBudgetExceeded = errors.New("classification exceeds the configured entry budget")
@@ -22,7 +21,7 @@ type entryBudget struct {
 
 func newEntryBudget(limit int64) *entryBudget {
 	if limit <= 0 {
-		limit = defaultMaxEntries
+		limit = int64(^uint64(0) >> 1)
 	}
 	return &entryBudget{limit: limit}
 }
@@ -69,7 +68,7 @@ func (b *entryBudget) readDir(path string) (entries []os.DirEntry, err error) {
 
 // dirSize walks regular files under dir using the bounded directory reader.
 func dirSize(dir string) (int64, error) {
-	return dirSizeWithBudget(dir, newEntryBudget(defaultMaxEntries))
+	return dirSizeWithBudget(dir, newEntryBudget(0))
 }
 
 func dirSizeWithBudget(dir string, budget *entryBudget) (int64, error) {
