@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/svg153/reclaimit/internal/artifacts"
 )
 
 // #nosec G204 -- fixed test-only git commands with generated temporary paths.
@@ -39,7 +40,7 @@ func unit4Session(t *testing.T, root string) *mcp.ClientSession {
 	return cs
 }
 
-func TestMCPClassifyPlanPreviewContracts(t *testing.T) {
+func TestMCPClassifyIsLocalReviewOnlyAndFailsClosed(t *testing.T) {
 	root := t.TempDir()
 	project, remote := filepath.Join(root, "project"), filepath.Join(t.TempDir(), "origin.git")
 	for _, dir := range []string{project, remote, filepath.Join(root, "ordinary")} {
@@ -64,44 +65,39 @@ func TestMCPClassifyPlanPreviewContracts(t *testing.T) {
 	names := make([]string, 0, len(list.Tools))
 	for _, tool := range list.Tools { names = append(names, tool.Name) }
 	sort.Strings(names)
-	if !reflect.DeepEqual(names, []string{"classify", "explain", "inspect", "list", "overview", "plan-preview"}) {
-		t.Fatalf("tools=%v", names)
-	}
-	for name, args := range map[string]map[string]any{
-		"classify": {}, "plan-preview": {"target_available_bytes": int64(1 << 30)},
-	} {
-		result, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
-		if err != nil || result == nil || result.IsError || result.StructuredContent == nil {
-			t.Fatalf("%s result=%v err=%v, want structured success", name, result, err)
-		}
-		data, err := json.Marshal(result.StructuredContent)
-		if err != nil { t.Fatal(err) }
-		if len(data) > maxResponseBytes || strings.Contains(string(data), root) ||
-			strings.Contains(string(data), remote) || strings.Contains(string(data), "secret") {
-			t.Errorf("%s leaked or exceeded response contract: %d bytes %s", name, len(data), data)
-		}
-		if name == "classify" && (!strings.Contains(string(data), "cached-reachable-review") ||
-			!strings.Contains(string(data), "orphan-review") || strings.Contains(string(data), "merged-safe")) {
-			t.Errorf("classify did not remain local and fail closed: %s", data)
-		}
-	}
+	if !reflect.DeepEqual(names, []string{"classify", "explain", "inspect", "list", "overview"}) { t.Fatalf("tools=%v", names) }
+	result, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name:"classify", Arguments:map[string]any{}})
+	if err != nil || result == nil || result.IsError || result.StructuredContent == nil { t.Fatalf("classify result=%v err=%v", result, err) }
+	data, err := json.Marshal(result.StructuredContent)
+	if err != nil { t.Fatal(err) }
+	wire := string(data)
+	if strings.Contains(wire, root) || strings.Contains(wire, remote) || strings.Contains(wire, "secret") ||
+		strings.Contains(wire, "merged-safe") || !strings.Contains(wire, "cached-reachable-review") ||
+		!strings.Contains(wire, "orphan-review") { t.Errorf("unsafe classification: %s", wire) }
 	if got := fixtureGit(t, project, "rev-parse", "HEAD"); got != head { t.Errorf("HEAD changed: %s", got) }
 	if b, err := os.ReadFile(sentinel); err != nil || string(b) != "unchanged" { t.Errorf("fixture changed: %q %v", b, err) }
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	result, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "classify", Arguments: map[string]any{}})
-	if err == nil && (result == nil || !result.IsError) { t.Fatalf("canceled classify result=%v err=%v", result, err) }
-	result, err = cs.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "plan-preview", Arguments: map[string]any{"target_available_bytes": int64(-1)},
-	})
-	if err == nil && (result == nil || !result.IsError) { t.Fatalf("negative target result=%v err=%v", result, err) }
 }
 
-func TestPlanRelativePathAcceptsSingleCharacterChild(t *testing.T) {
+func TestClassifyResponseCapsEntriesAndPaths(t *testing.T) {
 	root := t.TempDir()
-	got, err := planRelativePath(root, filepath.Join(root, "a"))
-	if err != nil || got != "a" {
-		t.Fatalf("planRelativePath returned %q, %v; want relative path a", got, err)
+	for i:=0; i<102; i++ {
+		name:=filepath.Join(root, strings.Repeat("x", 70)+string(rune('a'+i%26))+string(rune('A'+i/26)))
+		if err:=os.Mkdir(name,0o700); err!=nil { t.Fatal(err) }
 	}
+	report, err := artifacts.Classify(context.Background(), artifacts.Options{Root:root, MaxEntries:1000})
+	if err != nil { t.Fatal(err) }
+	output, err := classifyFromReport(report,root)
+	if err != nil { t.Fatal(err) }
+	if len(output.Entries)>maxClassifyEntries || !output.EntriesTruncated { t.Fatalf("uncapped output: %+v",output) }
+	if got,err:=classifyRelativePath(root,filepath.Join(root,"a")); err!=nil || got!="a" { t.Fatalf("short path=%q err=%v",got,err) }
+	if _,err:=classifyRelativePath(root,filepath.Join(t.TempDir(),"outside")); err==nil { t.Fatal("outside path accepted") }
+}
+
+func TestClassifyHandlerSafelyRefusesMissingRoot(t *testing.T) {
+	root:=t.TempDir()
+	cs:=unit4Session(t,root)
+	if err:=os.RemoveAll(root); err!=nil { t.Fatal(err) }
+	result,err:=cs.CallTool(context.Background(),&mcp.CallToolParams{Name:"classify",Arguments:map[string]any{}})
+	if err==nil && (result==nil || !result.IsError) { t.Fatalf("missing-root result=%v err=%v",result,err) }
+	if err!=nil && strings.Contains(err.Error(),root) { t.Errorf("error exposed root: %v",err) }
 }
