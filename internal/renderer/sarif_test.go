@@ -48,7 +48,7 @@ func TestRenderSARIFIncludesInRootCandidate(t *testing.T) {
 		t.Fatalf("unexpected rules/results: %s", output)
 	}
 	result := run.Results[0]
-	if result.RuleID != "reclaimit/node-modules" || result.Level != "note" || !strings.Contains(result.Message.Text, "repository hygiene") || strings.Contains(strings.ToLower(result.Message.Text), "vulnerability") {
+	if result.RuleID != "reclaimit/node-modules" || result.Level != "note" || !strings.Contains(strings.ToLower(result.Message.Text), "repository hygiene") || strings.Contains(strings.ToLower(result.Message.Text), "vulnerability") {
 		t.Fatalf("result does not describe a neutral hygiene finding: %+v", result)
 	}
 	if len(result.Locations) != 1 || result.Locations[0].PhysicalLocation.ArtifactLocation.URI != "node_modules" || strings.Contains(output, root) {
