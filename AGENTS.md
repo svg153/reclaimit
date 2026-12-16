@@ -63,13 +63,18 @@ The `internal/artifacts` package classifies worktrees/clones by their git state 
 
 **NEVER delete** if any of these conditions are true:
 - Clone has unpushed commits (`git log --branches --not --remotes`)
-- HEAD is not contained in any remote branch
+- HEAD is not contained in a remotely verified branch
 - Git verification fails (no remote, git command error)
+- Remote-tracking refs are only cached evidence; do not treat them as current remote state
+- `.git` metadata is missing, malformed, or dangling while user files remain
 
 **Safe to delete** when:
-- **merged-safe**: HEAD is contained in a remote branch (e.g., `origin/main`) — work is recoverable from remote
-- **orphan-safe**: Directory has no `.git` file (worktree already pruned by parent)
+- **merged-safe**: explicit remote verification confirms HEAD is reachable from an advertised remote branch (e.g., `origin/main`) and local checks find no protected data
 - **unknown**: Cannot verify git state — report but do not delete
+
+Cached remote reachability and missing git metadata are review-only. Default
+classification must not use the network; `--verify-remote` is an explicit,
+read-only query. No metadata never proves remaining data is disposable.
 
 ### Testing Patterns
 
@@ -85,11 +90,11 @@ git.Push(t.TempDir(), "origin", "main")
 // Create worktree/clone
 git.CreateWorktree(parentDir, worktreePath, "feature-branch")
 git.Commit(worktreePath, "feature work")
-git.Push(worktreePath, "origin", "feature-branch") // Now merged-safe
+git.Push(worktreePath, "origin", "feature-branch") // Candidate for merged-safe only when Classify uses VerifyRemote: true
 ```
 
 ### Key Functions
 
-- `Classify(path)` — Returns `MergedSafe`, `UnpushedKeep`, `OrphanSafe`, or `Unknown`
+- `Classify(path)` — Returns `MergedSafe` only after explicit remote verification; default cached reachability and missing metadata remain review-only
 - `git branch -r --contains <head>` — Check if HEAD is in remote branches
 - `git log --branches --not --remotes` — Check for unpushed commits

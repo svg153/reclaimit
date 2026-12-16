@@ -107,7 +107,7 @@ func TestValidLogLevel_TrimsWhitespace(t *testing.T) {
 
 func TestUsageText_ClassifyTopic(t *testing.T) {
 	text := UsageText("classify")
-	for _, want := range []string{"reclaimit classify", "merged-safe", "unpushed-keep", "orphan-safe", "unknown", "read-only"} {
+	for _, want := range []string{"reclaimit classify", "merged-safe", "unpushed-keep", "orphan-review", "cached-reachable-review", "unknown", "read-only", "verify-remote"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("expected classify help to contain %q, got:\n%s", want, text)
 		}
