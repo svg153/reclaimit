@@ -51,6 +51,18 @@ and export a fresh plan before cleanup.
 
 Risk is a product-safety decision, not a size threshold. The CLI must never infer safety from bytes alone.
 
+### Typed policy evaluation
+
+Policy evaluation keeps risk (`low`, `review`, `opt-in`, `protected`), activity
+(`active`, `inactive`), regeneration cost (`low`, `medium`, `high`), and the
+legacy risk profile as separate typed inputs. Unknown or invalid values fail
+closed: they remain kept and review-only, and never become inactive or
+automatically eligible. The compatibility mapping retains the existing
+conservative, balanced, and expanded profile meanings. Protected resources and
+the explicit hard-deny floor cannot be admitted by a profile or explicit
+selection. A positive policy decision only describes report eligibility; it
+does not authorize deletion or replace later user approval.
+
 ### Local rule packs, explanations, and privacy
 
 Rule packs are loaded only when selected with `--rules-file`; `rules list` shows the effective catalog, and `rules explain PATH` reports matching and evidence decisions. Both commands inspect only local filesystem and Git state and never fetch rules or execute guidance. With `--anonymous`, paths and custom rule identifiers, matchers, evidence, and descriptive metadata are redacted before plain or JSON output is serialized. Errors from pack loading, explanation, and output writing use generic messages without local paths. `rules validate --anonymous` fails closed.
