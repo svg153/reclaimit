@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/svg153/reclaimit/internal/scanner"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
