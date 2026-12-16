@@ -89,7 +89,7 @@ func TestBuildsUsePatchedGoToolchains(t *testing.T) {
 	requiredByFile := map[string][]string{
 		"go.mod":                        {"go 1.25.12"},
 		"Dockerfile":                    {"FROM golang:1.25.12-alpine"},
-		".github/workflows/ci.yml":      {`go-version: ["1.25.12", "1.26.5"]`, `go-version: "1.26.5"`},
+		".github/workflows/ci.yml":      {`go-version: ["1.25.12", "1.26.12"]`, `go-version: "1.26.12"`},
 		".github/workflows/release.yml": {`go-version: "1.25.12"`},
 	}
 
