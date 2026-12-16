@@ -65,6 +65,17 @@ func TestRenderSARIFOmitOutsideRootCandidate(t *testing.T) {
 	}
 }
 
+func TestRenderSARIFOmitUnrepresentableCandidates(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "repo")
+	output, doc := renderSARIFForTest(t, scanner.Report{Root: root, SelectedCandidates: []scanner.Candidate{
+		{CategoryKey: "missing-path"},
+		{Path: filepath.Join(root, "uncategorized")},
+	}})
+	if strings.Contains(output, "uncategorized") || len(doc.Runs) != 1 || len(doc.Runs[0].Results) != 0 {
+		t.Fatalf("unrepresentable candidates should be omitted: %s", output)
+	}
+}
+
 func TestRenderSARIFEscapesRelativeURI(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "repo")
 	path := filepath.Join(root, "cache data", "file#one")
