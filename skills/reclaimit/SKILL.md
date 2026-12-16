@@ -17,7 +17,7 @@ Use this skill when a user asks to inspect developer disk usage, classify Git wo
 - Never install ReclaimIt or this skill automatically. If ReclaimIt is unavailable, explain the official installation options and wait for the user.
 - Never delete with shell commands, another tool, or a ReclaimIt command the user has not explicitly approved.
 - Treat `unknown`, `orphan-review`, `cached-reachable-review`, and `unpushed-keep` as review-only. Only `merged-safe` after explicit `--verify-remote` is remotely verified; it still does not grant cleanup approval.
-- Do not infer safety from size or regeneration descriptions. Plans and selection manifests contain real paths; keep them private.
+- Do not infer safety from size or regeneration descriptions. Plans and selection manifests contain real paths; inspect them locally and never expose their contents in logs or shared evidence.
 
 ## Decision Gates
 
@@ -27,13 +27,13 @@ Use this skill when a user asks to inspect developer disk usage, classify Git wo
 | Classify worktrees | `reclaimit classify --root <workspace>`; add `--verify-remote` only when the user accepts a read-only network query |
 | Compare saved JSON reports | `reclaimit diff BEFORE.json AFTER.json` |
 | Prepare cleanup for review | Run `reclaimit analyze --root <workspace> --export-plan PLAN.json`, inspect the private plan, then run `reclaimit clean --root <workspace> --plan PLAN.json --dry-run` |
-| Apply a reviewed plan | Show the exact plan and dry-run results; use `--yes` only after the user explicitly approves applying that plan |
+| Apply a reviewed plan | Have the user inspect the exact plan locally and review the dry-run results; use `--yes` only after the user explicitly approves applying that unchanged plan |
 
 ## Execution Steps
 
 1. Check `reclaimit --help` and the relevant `reclaimit help <command>` before using unfamiliar options.
 2. Keep the requested root narrow. Use read-only analysis first and explain review-only findings.
-3. For cleanup, export and inspect a plan, then present the dry-run results. Re-scan and ask again if the plan or candidate state changes.
+3. For cleanup, tell the user to inspect the exported plan in a local viewer, then present the dry-run results for review without exposing private paths in shared evidence. Re-scan and ask again if the plan or candidate state changes.
 4. After explicit approval of the exact reviewed plan, run `reclaimit clean --root <workspace> --plan PLAN.json --yes`. Report the result and any preserved items.
 
 ## Output Contract
