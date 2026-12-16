@@ -6,6 +6,22 @@ import (
 	"testing"
 )
 
+func newDirCategory(key, display, description string, names ...string) Category {
+	dirNames := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		dirNames[name] = struct{}{}
+	}
+	return Category{Key: key, Display: display, Description: description, SafetyNote: description, RiskLevel: RiskLow, DirectoryNames: dirNames, DirectoryPaths: map[string]struct{}{}, FileExtensions: map[string]struct{}{}}
+}
+
+func newFileCategory(key, display, description string, extensions ...string) Category {
+	fileExtensions := make(map[string]struct{}, len(extensions))
+	for _, extension := range extensions {
+		fileExtensions[extension] = struct{}{}
+	}
+	return Category{Key: key, Display: display, Description: description, SafetyNote: description, RiskLevel: RiskLow, DirectoryNames: map[string]struct{}{}, DirectoryPaths: map[string]struct{}{}, FileExtensions: fileExtensions}
+}
+
 // TestMatchDirectory validates directory matching for all categories.
 func TestMatchDirectory(t *testing.T) {
 	for _, name := range []string{"node_modules", ".venv", "venv", "__pycache__",
