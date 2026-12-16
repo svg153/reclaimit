@@ -1,6 +1,10 @@
 package scanner
 
-import "time"
+import (
+	"time"
+
+	"github.com/svg153/reclaimit/internal/process"
+)
 
 const (
 	RiskLow    = "low"
@@ -59,12 +63,13 @@ type GroupSummary struct {
 }
 
 type InactiveProject struct {
-	Path           string    `json:"path"`
-	GeneratedBytes int64     `json:"generated_bytes"`
-	GeneratedCount int       `json:"generated_count"`
-	LastActivity   time.Time `json:"last_activity"`
-	ReviewOnly     bool      `json:"review_only"`
-	Reason         string    `json:"reason"`
+	Path           string        `json:"path"`
+	GeneratedBytes int64         `json:"generated_bytes"`
+	GeneratedCount int           `json:"generated_count"`
+	LastActivity   time.Time     `json:"last_activity"`
+	ActivityState  process.State `json:"activity_state"`
+	ReviewOnly     bool          `json:"review_only"`
+	Reason         string        `json:"reason"`
 }
 
 type Report struct {

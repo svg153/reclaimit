@@ -1,6 +1,8 @@
 package scanner
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/svg153/reclaimit/internal/process"
 )
 
 func analyzeConfig(root string) AnalyzeOptions {
@@ -253,6 +257,156 @@ func TestAnalyzeInactiveProjectsAreReviewOnly(t *testing.T) {
 			t.Fatalf("project without generated artifacts should not be reported: %+v", report.InactiveProjects)
 		}
 	})
+}
+
+type fixedProcessAdapter struct {
+	evidence process.Evidence
+	err      error
+}
+
+func (adapter fixedProcessAdapter) Inspect(context.Context, string) (process.Evidence, error) {
+	return adapter.evidence, adapter.err
+}
+
+type cancelProcessAdapter struct{ cancel context.CancelFunc }
+
+func (adapter cancelProcessAdapter) Inspect(context.Context, string) (process.Evidence, error) {
+	adapter.cancel()
+	return process.Evidence{}, context.Canceled
+}
+
+func TestAnalyzeActiveProjectIsNotReportedInactive(t *testing.T) {
+	root, project := oldGeneratedProject(t, "active-build")
+	opts := analyzeConfig(root)
+	opts.InactiveProjects = 24 * time.Hour
+	opts.ProcessAdapter = fixedProcessAdapter{evidence: process.Evidence{
+		State:   process.StateActive,
+		Matches: []process.ProcessContext{{Tool: process.ToolGo, WorkingDirectory: project}},
+	}}
+
+	report, err := AnalyzeWithOptions("analyze", opts, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.InactiveProjects) != 0 {
+		t.Fatalf("active project was reported inactive: %+v", report.InactiveProjects)
+	}
+}
+
+func TestAnalyzeUnknownProjectActivityRemainsReviewOnly(t *testing.T) {
+	root, project := oldGeneratedProject(t, "unverified-build")
+	opts := analyzeConfig(root)
+	opts.InactiveProjects = 24 * time.Hour
+	opts.ProcessAdapter = fixedProcessAdapter{evidence: process.Evidence{
+		State:   process.StateUnknown,
+		Matches: []process.ProcessContext{{Tool: process.ToolGo, WorkingDirectory: project}},
+	}}
+
+	report, err := AnalyzeWithOptions("analyze", opts, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.InactiveProjects) != 1 {
+		t.Fatalf("unverified project activity must remain visible for review: %+v; candidates=%+v entries=%d", report.InactiveProjects, report.Candidates, report.EntriesScanned)
+	}
+	finding := report.InactiveProjects[0]
+	if !finding.ReviewOnly || finding.ActivityState != process.StateUnknown {
+		t.Fatalf("unverified project activity was not marked review-only/unknown: %+v", finding)
+	}
+}
+
+func TestAnalyzeRecentOrUnverifiedActiveEvidenceDoesNotMarkInactive(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		evidence process.Evidence
+		outside  bool
+		want     process.State
+		count    int
+	}{
+		{
+			name:     "recent activity suppresses inactivity",
+			evidence: process.Evidence{State: process.StateRecent},
+			count:    0,
+		},
+		{
+			name: "active evidence outside project remains unknown",
+			evidence: process.Evidence{
+				State:   process.StateActive,
+				Matches: []process.ProcessContext{{Tool: process.ToolGo, WorkingDirectory: "/placeholder"}},
+			},
+			outside: true,
+			want:    process.StateUnknown,
+			count:   1,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root, project := oldGeneratedProject(t, "activity-check")
+			if test.outside {
+				test.evidence.Matches[0].WorkingDirectory = filepath.Dir(project)
+			}
+			opts := analyzeConfig(root)
+			opts.InactiveProjects = 24 * time.Hour
+			opts.ProcessAdapter = fixedProcessAdapter{evidence: test.evidence}
+			report, err := AnalyzeWithOptions("analyze", opts, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(report.InactiveProjects) != test.count {
+				t.Fatalf("inactive findings = %+v, want %d", report.InactiveProjects, test.count)
+			}
+			if test.count > 0 && report.InactiveProjects[0].ActivityState != test.want {
+				t.Fatalf("activity state = %q, want %q", report.InactiveProjects[0].ActivityState, test.want)
+			}
+		})
+	}
+}
+
+func TestAnalyzeProcessEvidenceErrorsFailClosed(t *testing.T) {
+	root, _ := oldGeneratedProject(t, "adapter-error")
+	opts := analyzeConfig(root)
+	opts.InactiveProjects = 24 * time.Hour
+	opts.ProcessAdapter = fixedProcessAdapter{err: errors.New("private process context")}
+	report, err := AnalyzeWithOptions("analyze", opts, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.InactiveProjects) != 1 || report.InactiveProjects[0].ActivityState != process.StateUnknown || !report.InactiveProjects[0].ReviewOnly {
+		t.Fatalf("adapter error did not fail closed: %+v", report.InactiveProjects)
+	}
+	if strings.Contains(report.InactiveProjects[0].Reason, "private process context") {
+		t.Fatalf("adapter error leaked into report: %+v", report.InactiveProjects[0])
+	}
+}
+
+func TestAnalyzeProcessEvidenceCancellationStopsScan(t *testing.T) {
+	root, _ := oldGeneratedProject(t, "cancelled-adapter")
+	ctx, cancel := context.WithCancel(context.Background())
+	opts := analyzeConfig(root)
+	opts.InactiveProjects = 24 * time.Hour
+	opts.ProcessAdapter = cancelProcessAdapter{cancel: cancel}
+	_, err := AnalyzeWithContext(ctx, "analyze", opts, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("AnalyzeWithContext error = %v, want context cancellation", err)
+	}
+}
+
+func oldGeneratedProject(t *testing.T, name string) (root, project string) {
+	t.Helper()
+	root = t.TempDir()
+	project = filepath.Join(root, name)
+	mustMkdir(t, filepath.Join(project, ".git"))
+	mustWriteFile(t, filepath.Join(project, "go.mod"), "module example\n")
+	mustWriteFile(t, filepath.Join(project, "main.go"), "package main\n")
+	mustWriteFile(t, filepath.Join(project, "package.json"), "{}")
+	mustMkdir(t, filepath.Join(project, "node_modules"))
+	mustWriteFile(t, filepath.Join(project, "node_modules", "dep.js"), strings.Repeat("x", 1024))
+	old := time.Now().Add(-48 * time.Hour)
+	for _, path := range []string{filepath.Join(project, ".git"), filepath.Join(project, "go.mod"), filepath.Join(project, "main.go"), filepath.Join(project, "package.json"), filepath.Join(project, "node_modules"), filepath.Join(project, "node_modules", "dep.js")} {
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root, project
 }
 
 func TestAnalyzeFindsMacOSCandidates(t *testing.T) {
