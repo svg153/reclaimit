@@ -72,7 +72,7 @@ func TestMCPClassifyIsLocalReviewOnlyAndFailsClosed(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	wire := string(data)
 	if strings.Contains(wire, root) || strings.Contains(wire, remote) || strings.Contains(wire, "secret") ||
-		strings.Contains(wire, "merged-safe") || !strings.Contains(wire, "cached-reachable-review") ||
+		!strings.Contains(wire, `"remote_verification_performed":false`) || strings.Contains(wire, "merged-safe") || !strings.Contains(wire, "cached-reachable-review") ||
 		!strings.Contains(wire, "orphan-review") { t.Errorf("unsafe classification: %s", wire) }
 	if got := fixtureGit(t, project, "rev-parse", "HEAD"); got != head { t.Errorf("HEAD changed: %s", got) }
 	if b, err := os.ReadFile(sentinel); err != nil || string(b) != "unchanged" { t.Errorf("fixture changed: %q %v", b, err) }
