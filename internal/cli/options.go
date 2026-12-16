@@ -55,6 +55,7 @@ type Options struct {
 	RulesFile         string
 	ProjectPolicyFile string
 	RulePath          string
+	HistoryID         string
 	IncludeCategories []string
 	ExcludeCategories []string
 	ExcludeGroups     []string
@@ -87,6 +88,15 @@ func ParseConfig(args []string) (Options, error) {
 
 	if len(args) > 0 {
 		switch args[0] {
+		case "history":
+			if len(args) < 2 { return cfg, errors.New("history requires list or show") }
+			switch args[1] {
+			case "list": cfg.Command = "history-list"; args = args[2:]
+			case "show":
+				if len(args) == 3 && (args[2] == "-h" || args[2] == "--help") { cfg.Command, cfg.HelpTopic = "help", "history-show"; return cfg, nil }
+				cfg.Command = "history-show"; args = args[2:]
+			default: return cfg, fmt.Errorf("unsupported history subcommand %q", args[1])
+			}
 		case "rules":
 			if len(args) < 2 {
 				return cfg, fmt.Errorf("rules requires list, validate, or explain")
@@ -184,6 +194,7 @@ func ParseConfig(args []string) (Options, error) {
 	}
 
 	fs.StringVar(&cfg.Root, "root", cfg.Root, "path to scan")
+	fs.StringVar(&cfg.HistoryID, "id", "", "cleanup history operation ID (history show)")
 	fs.StringVar(&cfg.Format, "format", cfg.Format, "output format: plain, markdown or json")
 	fs.StringVar(&cfg.GroupMode, "group-mode", cfg.GroupMode, "group candidates by repo or depth")
 	fs.IntVar(&cfg.GroupDepth, "group-depth", cfg.GroupDepth, "depth to use when group-mode=depth")
@@ -275,6 +286,15 @@ func ParseConfig(args []string) (Options, error) {
 		return cfg, errors.New("providers docker supports plain or json output")
 	}
 
+	if (cfg.Command == "history-list" || cfg.Command == "history-show") && cfg.Format == "markdown" {
+		return cfg, errors.New("history commands support plain or json output")
+	}
+	if cfg.Command == "history-show" && cfg.HistoryID == "" {
+		return cfg, errors.New("history show requires --id")
+	}
+	if cfg.Command == "history-list" && cfg.HistoryID != "" {
+		return cfg, errors.New("history list does not accept --id")
+	}
 	if cfg.Format != "plain" && cfg.Format != "markdown" && cfg.Format != "json" {
 		return cfg, fmt.Errorf("unsupported format %q", cfg.Format)
 	}
@@ -364,7 +384,7 @@ func ParseConfig(args []string) (Options, error) {
 
 func validHelpTopic(topic string) bool {
 	switch topic {
-	case "analyze", "clean", "classify", "doctor", "tui", "diff", "rules", "rules-list", "rules-explain":
+	case "analyze", "clean", "classify", "doctor", "tui", "diff", "rules", "rules-list", "rules-explain", "history", "history-list", "history-show":
 		return true
 	default:
 		return false

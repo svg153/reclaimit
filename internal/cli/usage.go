@@ -15,6 +15,7 @@ Commands:
   clean      Delete the selected candidates after review
   classify   Classify agent worktrees and clones by git safety
   diff       Compare two versioned JSON reports without rescanning
+  history    Inspect local cleanup history
   doctor     Check the local reclaimit installation
   rules      Validate, list, or explain rule packs
   providers  Read-only inventory from explicitly selected providers
@@ -23,6 +24,15 @@ Commands:
   version    Print the version
 
 Use "reclaimit <command> --help" for more information about a command.
+`
+	}
+	if topic == "history" || topic == "history-list" || topic == "history-show" {
+		return `Usage:
+  reclaimit history list [--format plain|json]
+  reclaimit history show --id ID [--format plain|json] [--anonymous]
+
+Lists local cleanup operation metadata. Show reads the private cleanup journal;
+--anonymous omits roots, candidate and quarantine paths, and diagnostic text.
 `
 	}
 	if topic == "diff" {
