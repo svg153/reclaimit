@@ -45,6 +45,9 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return 0
 	}
 	if cfg.Command == "rules-validate" {
+		if cfg.Anonymous {
+			return exitf(stderr, "error: rules validate does not support --anonymous\n")
+		}
 		catalog, err := scanner.LoadUserRulePack(cfg.RulesFile)
 		if err != nil {
 			return exitf(stderr, "error: %v\n", err)
@@ -55,30 +58,33 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return 0
 	}
 	if cfg.Command == "rules-list" || cfg.Command == "rules-explain" {
-		if cfg.Anonymous {
-			return exitf(stderr, "error: rules output does not support --anonymous yet\n")
-		}
 		catalog := scanner.BuiltInRuleCatalog()
 		if cfg.RulesFile != "" {
 			catalog, err = scanner.LoadUserRulePack(cfg.RulesFile)
 			if err != nil {
+				if cfg.Anonymous {
+					return exitf(stderr, "error: unable to produce anonymous rule output\n")
+				}
 				return exitf(stderr, "error: %v\n", err)
 			}
 		}
 		var output string
 		if cfg.Command == "rules-list" {
-			output, err = renderRuleList(scanner.ListRules(catalog), cfg.Format)
+			output, err = renderRuleList(scanner.ListRules(catalog), cfg.Format, cfg.Anonymous)
 		} else {
 			var explanation scanner.RuleExplanation
 			explanation, err = scanner.ExplainRulePath(ctx, cfg.RulePath, cfg.Root, catalog)
 			if err == nil {
-				output, err = renderRuleExplanation(explanation, cfg.Format)
+				output, err = renderRuleExplanation(explanation, cfg.Format, cfg.Anonymous)
 			}
 		}
 		if err != nil {
+			if cfg.Anonymous {
+				return exitf(stderr, "error: unable to produce anonymous rule output\n")
+			}
 			return exitf(stderr, "error: %v\n", err)
 		}
-		return writeOutput(stdout, stderr, cfg.OutFile, output)
+		return writeRuleOutput(stdout, stderr, cfg.OutFile, output, cfg.Anonymous)
 	}
 	if cfg.Command == "doctor" {
 		report := doctor.Run(doctor.Options{
@@ -311,7 +317,18 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	return writeOutput(stdout, stderr, cfg.OutFile, output)
 }
 
-func renderRuleList(report scanner.RuleListReport, format string) (string, error) {
+func renderRuleList(report scanner.RuleListReport, format string, anonymous bool) (string, error) {
+	if anonymous {
+		builtIn := map[string]struct{}{}
+		for _, rule := range scanner.BuiltInRuleCatalog().Rules {
+			builtIn[rule.ID] = struct{}{}
+		}
+		for i := range report.Rules {
+			if _, ok := builtIn[report.Rules[i].ID]; !ok {
+				report.Rules[i] = scanner.Rule{ID: "<redacted>", RiskLevel: "<redacted>"}
+			}
+		}
+	}
 	if format == "json" {
 		data, err := json.MarshalIndent(report, "", "  ")
 		if err != nil {
@@ -327,7 +344,14 @@ func renderRuleList(report scanner.RuleListReport, format string) (string, error
 	return output.String(), nil
 }
 
-func renderRuleExplanation(explanation scanner.RuleExplanation, format string) (string, error) {
+func renderRuleExplanation(explanation scanner.RuleExplanation, format string, anonymous bool) (string, error) {
+	if anonymous {
+		explanation.Path = "<redacted>"
+		if explanation.Matched {
+			explanation.RuleID, explanation.Display, explanation.RiskLevel = "<redacted>", "<redacted>", "<redacted>"
+			explanation.Evidence = scanner.RuleEvidence{}
+		}
+	}
 	if format == "json" {
 		data, err := json.MarshalIndent(explanation, "", "  ")
 		if err != nil {
@@ -344,6 +368,25 @@ func renderRuleExplanation(explanation scanner.RuleExplanation, format string) (
 			evidence.ParentAny, evidence.ParentAll, evidence.ParentNone, evidence.ChildAny, evidence.ChildAll, evidence.ChildNone, evidence.RequireUntracked, evidence.ExcludeIgnored)
 	}
 	return output.String(), nil
+}
+
+func writeRuleOutput(stdout, stderr io.Writer, outFile, output string, anonymous bool) int {
+	if outFile == "" {
+		if anonymous {
+			if err := writeString(stdout, output); err != nil {
+				return exitf(stderr, "error: unable to write anonymous rule output\n")
+			}
+			return 0
+		}
+		return writeOutput(stdout, stderr, outFile, output)
+	}
+	if err := os.WriteFile(outFile, []byte(output), 0o644); err != nil {
+		if anonymous {
+			return exitf(stderr, "error: unable to write anonymous rule output\n")
+		}
+		return exitf(stderr, "error: writing report: %v\n", err)
+	}
+	return 0
 }
 
 func toScannerOpts(cfg cli.Options) scanner.AnalyzeOptions {
