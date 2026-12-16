@@ -14,8 +14,17 @@ func PolicyFingerprint(profile PolicyProfile) string {
 	return hex.EncodeToString(digest[:])
 }
 
-func fingerprintCandidatePolicy(profile PolicyProfile, rule Rule) string {
-	value := fmt.Sprintf("%s|rule:%s", PolicyFingerprint(profile), ruleFingerprint(rule))
+func PolicyFingerprintWithProject(profile PolicyProfile, projectFingerprint string) string {
+	base := PolicyFingerprint(profile)
+	if projectFingerprint == "" {
+		return base
+	}
+	digest := sha256.Sum256([]byte(base + "|project:" + projectFingerprint))
+	return hex.EncodeToString(digest[:])
+}
+
+func fingerprintCandidatePolicy(snapshot string, rule Rule) string {
+	value := fmt.Sprintf("%s|rule:%s", snapshot, ruleFingerprint(rule))
 	digest := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(digest[:])
 }
@@ -58,6 +67,14 @@ const (
 	ProfileExpanded     PolicyProfile = "expanded"
 )
 
+type ProjectOverrideMode string
+
+const (
+	OverrideNone   ProjectOverrideMode = ""
+	OverrideKeep   ProjectOverrideMode = "keep"
+	OverrideReview ProjectOverrideMode = "review"
+)
+
 type PolicyInput struct {
 	Risk               PolicyRisk
 	Activity           ActivityState
@@ -65,6 +82,7 @@ type PolicyInput struct {
 	Profile            PolicyProfile
 	ExplicitlySelected bool
 	HardDeny           bool
+	ProjectOverride    ProjectOverrideMode
 }
 
 type PolicyDecision struct {
@@ -94,11 +112,24 @@ func EvaluatePolicy(input PolicyInput) PolicyDecision {
 		decision.Reasons = []string{"opt-in risk requires explicit selection"}
 		return decision
 	}
+	if input.ProjectOverride != OverrideNone && input.ProjectOverride != OverrideKeep && input.ProjectOverride != OverrideReview {
+		decision.Reasons = []string{"unknown project override requires review and keep"}
+		return decision
+	}
 	if !profileAllows(input.Risk, input.Profile) && (input.Risk != PolicyRiskOptIn || !input.ExplicitlySelected) {
 		decision.Reasons = []string{"risk profile excludes this resource"}
 		return decision
 	}
 	decision.Included = true
+	if input.ProjectOverride == OverrideKeep {
+		decision.Reasons = []string{"project policy explicitly keeps this resource"}
+		return decision
+	}
+	if input.ProjectOverride == OverrideReview {
+		decision.Keep = false
+		decision.Reasons = []string{"project policy requires review before cleanup"}
+		return decision
+	}
 	if !knownActivity(input.Activity) || !knownCost(input.Cost) || input.Risk != PolicyRiskLow || input.Activity != ActivityActive || input.Cost != CostLow || input.Risk == PolicyRiskOptIn {
 		decision.Reasons = []string{"resource remains report-only for review"}
 		return decision

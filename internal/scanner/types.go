@@ -25,20 +25,22 @@ type PathSize struct {
 }
 
 type Candidate struct {
-	Category       string
-	CategoryKey    string
-	Path           string
-	Group          string
-	Bytes          int64
-	Description    string
-	SafetyNote     string
-	RiskLevel      string
-	ModifiedAt     time.Time
-	IsDir          bool
-	root           string
-	policy         string
-	policyVersion  int
-	policySnapshot string
+	Category         string
+	CategoryKey      string
+	Path             string
+	Group            string
+	Bytes            int64
+	Description      string
+	SafetyNote       string
+	RiskLevel        string
+	ProjectOverride  ProjectOverrideMode `json:"project_override,omitempty"`
+	PolicyReviewOnly bool                `json:"policy_review_only,omitempty"`
+	ModifiedAt       time.Time
+	IsDir            bool
+	root             string
+	policy           string
+	policyVersion    int
+	policySnapshot   string
 }
 
 type CategorySummary struct {
