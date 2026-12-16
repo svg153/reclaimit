@@ -29,9 +29,7 @@ func TestStorePersistsVersionedInterruptedQuarantine(t *testing.T) {
 			Measured:       true,
 		}},
 	}
-	if err := store.Save(operation); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
+	if err := store.Save(operation); err != nil { t.Fatalf("Save: %v", err) }
 
 	got, err := store.Load(operation.ID)
 	if err != nil {
