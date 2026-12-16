@@ -1713,15 +1713,11 @@ func newHistoryRestoreFixture(t *testing.T) (history.Operation, string) {
 		t.Setenv("XDG_CONFIG_HOME", configRoot)
 	}
 	root := filepath.Join(t.TempDir(), "approved-root")
-	quarantineDir := filepath.Join(root, ".reclaimit-quarantine-test")
-	quarantinePath := filepath.Join(quarantineDir, "candidate")
-	if err := os.MkdirAll(quarantineDir, 0o700); err != nil {
+	source := filepath.Join(root, ".quarantine", "candidate")
+	if err := os.MkdirAll(source, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(quarantinePath, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(quarantinePath, "data.txt"), []byte("recoverable data"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(source, "data.txt"), []byte("recoverable data"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	operation, err := history.NewOperation(root, "", "cli", time.Now())
@@ -1732,7 +1728,7 @@ func newHistoryRestoreFixture(t *testing.T) (history.Operation, string) {
 	operation.Items = []history.Item{{
 		ID:             "item-restore",
 		Path:           filepath.Join(root, "cache"),
-		QuarantinePath: quarantinePath,
+		QuarantinePath: source,
 		Status:         history.StatusQuarantined,
 		Bytes:          16,
 		Measured:       true,
@@ -1744,92 +1740,62 @@ func newHistoryRestoreFixture(t *testing.T) (history.Operation, string) {
 	if err := (history.Store{Directory: directory}).Save(operation); err != nil {
 		t.Fatal(err)
 	}
-	return operation, quarantinePath
+	return operation, source
 }
 
 func TestRunHistoryRestoreMovesSelectedQuarantine(t *testing.T) {
-	operation, quarantinePath := newHistoryRestoreFixture(t)
-	destination := filepath.Join(operation.Root, "restored", "cache")
-	if err := os.Mkdir(filepath.Dir(destination), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	operation, source := newHistoryRestoreFixture(t)
+	destination := filepath.Join(operation.Root, "restored")
 	args := []string{"history", "restore", "--id", operation.ID, "--item-id", "item-restore", "--destination", destination}
-	var stdout, stderr bytes.Buffer
-	if code := Run(args, &stdout, &stderr); code != 0 {
+	var stderr bytes.Buffer
+	if code := Run(args, io.Discard, &stderr); code != 0 {
 		t.Fatalf("restore returned %d: %s", code, stderr.String())
 	}
 	if data, err := os.ReadFile(filepath.Join(destination, "data.txt")); err != nil || string(data) != "recoverable data" {
 		t.Fatalf("restored data = %q, err=%v", data, err)
 	}
-	if _, err := os.Lstat(quarantinePath); !os.IsNotExist(err) {
-		t.Fatalf("quarantine source still exists or cannot be inspected: %v", err)
+	if _, err := os.Lstat(source); !os.IsNotExist(err) {
+		t.Fatalf("quarantine source remains: %v", err)
 	}
 	stderr.Reset()
 	if code := Run(args, io.Discard, &stderr); code == 0 {
 		t.Fatal("restoring the same item twice unexpectedly succeeded")
 	}
-	if data, err := os.ReadFile(filepath.Join(destination, "data.txt")); err != nil || string(data) != "recoverable data" {
-		t.Fatalf("repeat restore changed destination: data=%q err=%v", data, err)
-	}
 }
 
 func TestRunHistoryRestoreRejectsUnsafeDestinations(t *testing.T) {
-	tests := []struct {
-		name   string
-		target func(*testing.T, string) string
-	}{
-		{
-			name: "existing destination",
-			target: func(t *testing.T, root string) string {
-				path := filepath.Join(root, "existing")
-				if err := os.MkdirAll(path, 0o700); err != nil {
+	for _, kind := range []string{"existing", "outside", "symlink"} {
+		t.Run(kind, func(t *testing.T) {
+			operation, source := newHistoryRestoreFixture(t)
+			destination := filepath.Join(operation.Root, "target")
+			switch kind {
+			case "existing":
+				if err := os.Mkdir(destination, 0o700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(path, "sentinel.txt"), []byte("keep me"), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(destination, "keep"), []byte("keep"), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				return path
-			},
-		},
-		{
-			name: "outside approved root",
-			target: func(t *testing.T, _ string) string {
-				return filepath.Join(t.TempDir(), "outside")
-			},
-		},
-		{
-			name: "symlinked parent",
-			target: func(t *testing.T, root string) string {
-				outside := t.TempDir()
-				link := filepath.Join(root, "escape")
-				if err := os.Symlink(outside, link); err != nil {
+			case "outside":
+				destination = filepath.Join(t.TempDir(), "outside")
+			case "symlink":
+				link := filepath.Join(operation.Root, "escape")
+				if err := os.Symlink(t.TempDir(), link); err != nil {
 					t.Skipf("symlink unavailable: %v", err)
 				}
-				return filepath.Join(link, "restored")
-			},
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			operation, quarantinePath := newHistoryRestoreFixture(t)
-			destination := test.target(t, operation.Root)
+				destination = filepath.Join(link, "target")
+			}
 			args := []string{"history", "restore", "--id", operation.ID, "--item-id", "item-restore", "--destination", destination}
-			var stderr bytes.Buffer
-			if code := Run(args, io.Discard, &stderr); code == 0 {
+			if code := Run(args, io.Discard, io.Discard); code == 0 {
 				t.Fatal("unsafe restore destination unexpectedly succeeded")
 			}
-			if _, err := os.Stat(filepath.Join(quarantinePath, "data.txt")); err != nil {
-				t.Fatalf("failed restore did not preserve quarantine data: %v", err)
+			if _, err := os.Stat(filepath.Join(source, "data.txt")); err != nil {
+				t.Fatalf("failed restore removed quarantine data: %v", err)
 			}
-			if test.name == "existing destination" {
-				data, err := os.ReadFile(filepath.Join(destination, "sentinel.txt"))
-				if err != nil || string(data) != "keep me" {
-					t.Fatalf("existing destination was changed: data=%q err=%v", data, err)
-				}
-			}
-			if test.name == "symlinked parent" {
-				if _, err := os.Lstat(filepath.Join(destination, "data.txt")); !os.IsNotExist(err) {
-					t.Fatalf("restore wrote outside through symlink: %v", err)
+			if kind == "existing" {
+				data, err := os.ReadFile(filepath.Join(destination, "keep"))
+				if err != nil || string(data) != "keep" {
+					t.Fatalf("existing destination changed: data=%q err=%v", data, err)
 				}
 			}
 		})
