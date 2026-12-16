@@ -649,6 +649,19 @@ func TestCleanJournalMakesInterruptedQuarantineDiscoverableAfterRestart(t *testi
 	}
 }
 
+func TestStartHistoryUsesCandidateRootAndRequiresRoot(t *testing.T) {
+	root := t.TempDir()
+	directory := filepath.Join(t.TempDir(), "history")
+	candidate := Candidate{root: root, Path: filepath.Join(root, "candidate"), Bytes: 1}
+	_, operation, err := startHistory(CleanOptions{HistoryDirectory: directory}, CleanResult{}, []Candidate{candidate}, nil)
+	if err != nil || operation.Root != root || operation.PlanID != operation.ID {
+		t.Fatalf("startHistory fallback = %+v, %v", operation, err)
+	}
+	if _, _, err := startHistory(CleanOptions{HistoryDirectory: directory}, CleanResult{}, nil, nil); err == nil {
+		t.Fatal("startHistory accepted missing root")
+	}
+}
+
 func TestCleanHistoryTracksDeletedAndSkippedCandidates(t *testing.T) {
 	for _, missing := range []bool{false, true} {
 		root, _, path, catalog, candidates := customCleanCandidate(t)
