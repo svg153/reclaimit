@@ -42,6 +42,6 @@ State the root analyzed, command used, findings that need review, and whether an
 
 ## References
 
-- [Manual installation and removal](../../docs/user-skill-installation.md)
-- [Synthetic prompt evaluations](evals.md)
-- [ReclaimIt safety contract](../../docs/category-safety-contract.md)
+- [Manual installation and removal](https://github.com/svg153/reclaimit/blob/main/docs/user-skill-installation.md)
+- [Synthetic prompt evaluations](https://github.com/svg153/reclaimit/blob/main/skills/reclaimit/evals.md)
+- [ReclaimIt safety contract](https://github.com/svg153/reclaimit/blob/main/docs/category-safety-contract.md)
