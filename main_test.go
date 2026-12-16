@@ -14,7 +14,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"testing"
 
 	"github.com/svg153/reclaimit/internal/cli"
 	"github.com/svg153/reclaimit/internal/history"
