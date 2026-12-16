@@ -12,9 +12,9 @@ import (
 )
 
 const (
-	maxScanDepth = 6
-	maxWorkers   = 4
-	maxPageSize  = 16
+	maxScanDepth  = 6
+	maxWorkers    = 4
+	maxPageSize   = 16
 	maxCategories = 32
 )
 
@@ -27,11 +27,11 @@ type categoryOverview struct {
 }
 
 type overviewOutput struct {
-	SelectedCandidates int                `json:"selected_candidates"`
-	SelectedBytes      int64              `json:"selected_bytes"`
-	AvailableBytes     int64              `json:"available_bytes"`
-	Categories         []categoryOverview `json:"categories"`
-	CategoriesTruncated bool              `json:"categories_truncated"`
+	SelectedCandidates  int                `json:"selected_candidates"`
+	SelectedBytes       int64              `json:"selected_bytes"`
+	AvailableBytes      int64              `json:"available_bytes"`
+	Categories          []categoryOverview `json:"categories"`
+	CategoriesTruncated bool               `json:"categories_truncated"`
 }
 
 // NewServer creates a read-only MCP server scoped to one existing directory.
@@ -81,11 +81,15 @@ func scanOverview(ctx context.Context, root string) (overviewOutput, error) {
 		}
 		return overviewOutput{}, errors.New("overview scan failed")
 	}
+	return overviewFromReport(report), nil
+}
+
+func overviewFromReport(report scanner.Report) overviewOutput {
 	output := overviewOutput{
-		SelectedCandidates: len(report.SelectedCandidates),
-		SelectedBytes:      report.SelectedBytes,
-		AvailableBytes:     report.AvailableBytes,
-		Categories:         make([]categoryOverview, 0, min(len(report.SelectedCategorySummaries), maxCategories)),
+		SelectedCandidates:  len(report.SelectedCandidates),
+		SelectedBytes:       report.SelectedBytes,
+		AvailableBytes:      report.AvailableBytes,
+		Categories:          make([]categoryOverview, 0, min(len(report.SelectedCategorySummaries), maxCategories)),
 		CategoriesTruncated: len(report.SelectedCategorySummaries) > maxCategories,
 	}
 	for i, summary := range report.SelectedCategorySummaries {
@@ -96,5 +100,5 @@ func scanOverview(ctx context.Context, root string) (overviewOutput, error) {
 			Key: summary.CategoryKey, Bytes: summary.Bytes, Count: summary.Count,
 		})
 	}
-	return output, nil
+	return output
 }
