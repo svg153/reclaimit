@@ -3,14 +3,18 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/svg153/reclaimit/internal/scanner"
 )
 
 func TestNewServerRejectsInvalidRoots(t *testing.T) {
@@ -33,6 +37,16 @@ func TestServerProtocolBootstrapRejectsUnknownTools(t *testing.T) {
 	root := t.TempDir()
 	fixture := filepath.Join(root, "unchanged")
 	if err := os.WriteFile(fixture, []byte("synthetic"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deep := root
+	for i := 0; i < 21; i++ {
+		deep = filepath.Join(deep, "depth")
+	}
+	if err := os.MkdirAll(deep, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(deep, "leaf.bin"), []byte("depth"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	server, err := NewServer(root)
@@ -137,15 +151,16 @@ func TestServerProtocolOverviewAndListTools(t *testing.T) {
 			t.Errorf("%s response is not JSON: %v", name, err)
 			continue
 		}
-		if len(encoded) > 24*1024 || strings.Contains(string(encoded), root) {
-			t.Errorf("%s response exceeds the size/privacy contract: bytes=%d contains_absolute_root=%v", name, len(encoded), strings.Contains(string(encoded), root))
+		wire, wireErr := json.Marshal(result)
+		if wireErr != nil || len(wire) > 32*1024 || strings.Contains(string(encoded), root) {
+			t.Errorf("%s response exceeds the size/privacy contract: bytes=%d contains_absolute_root=%v err=%v", name, len(wire), strings.Contains(string(encoded), root), wireErr)
 		}
 		if name == "overview" {
 			var output struct {
 				Categories     []json.RawMessage `json:"categories"`
 				DepthTruncated *bool             `json:"depth_truncated"`
 			}
-			if err := json.Unmarshal(encoded, &output); err != nil || output.DepthTruncated == nil || len(output.Categories) > 32 {
+			if err := json.Unmarshal(encoded, &output); err != nil || output.DepthTruncated == nil || !*output.DepthTruncated || len(output.Categories) > 32 {
 				t.Errorf("overview response omitted bounded categories or depth truncation: %s (%v)", encoded, err)
 			}
 		} else {
@@ -155,7 +170,7 @@ func TestServerProtocolOverviewAndListTools(t *testing.T) {
 				} `json:"items"`
 				DepthTruncated *bool `json:"depth_truncated"`
 			}
-			if err := json.Unmarshal(encoded, &output); err != nil || output.DepthTruncated == nil || len(output.Items) > 100 {
+			if err := json.Unmarshal(encoded, &output); err != nil || output.DepthTruncated == nil || !*output.DepthTruncated || len(output.Items) > 100 {
 				t.Errorf("list response omitted bounded items or depth truncation: %s (%v)", encoded, err)
 				continue
 			}
@@ -173,5 +188,62 @@ func TestServerProtocolOverviewAndListTools(t *testing.T) {
 	data, err := os.ReadFile(fixture)
 	if err != nil || string(data) != "synthetic" {
 		t.Fatalf("MCP tools changed fixture: contents=%q error=%v", data, err)
+	}
+}
+
+
+func TestOverviewFromReportCapsCategories(t *testing.T) {
+	summaries := make([]scanner.CategorySummary, maxCategories+2)
+	for i := range summaries {
+		summaries[i] = scanner.CategorySummary{CategoryKey: fmt.Sprintf("category-%d", i)}
+	}
+	output := overviewFromReport(scanner.Report{CategorySummaries: summaries})
+	if len(output.Categories) != maxCategories || !output.CategoriesTruncated {
+		t.Fatalf("overview categories=%d truncated=%v", len(output.Categories), output.CategoriesTruncated)
+	}
+}
+
+func TestListFromReportCapsItemsAndKeepsRelativePaths(t *testing.T) {
+	root := t.TempDir()
+	candidates := make([]scanner.Candidate, maxListItems+2)
+	for i := range candidates {
+		candidates[i] = scanner.Candidate{
+			CategoryKey: "test-category", Path: filepath.Join(root, "candidate-"+strconv.Itoa(i)), Bytes: int64(i),
+		}
+	}
+	output, err := listFromReport(scanner.Report{Candidates: candidates}, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(output.Items) != maxListItems || !output.ItemsTruncated {
+		t.Fatalf("list items=%d truncated=%v", len(output.Items), output.ItemsTruncated)
+	}
+	for _, item := range output.Items {
+		if filepath.IsAbs(filepath.FromSlash(item.Path)) {
+			t.Fatalf("list path %q is absolute", item.Path)
+		}
+	}
+}
+
+func TestScanBudgetErrorIsSafeAndReturnsNoReport(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"one", "two"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report, err := scanWithLimit(context.Background(), root, 1)
+	if err == nil || err.Error() != "scan exceeds the configured entry budget" || strings.Contains(err.Error(), root) {
+		t.Fatalf("budget error = %v, want safe refusal", err)
+	}
+	if !reflect.DeepEqual(report, scanner.Report{}) {
+		t.Fatalf("budget error returned partial report: %+v", report)
+	}
+}
+
+func TestResponseSizeIsBounded(t *testing.T) {
+	large := listOutput{Items: []listItem{{Path: strings.Repeat("x", maxStructuredBytes)}}}
+	if err := checkResponseSize(large); err == nil || strings.Contains(err.Error(), "x") {
+		t.Fatalf("oversized response error = %v, want generic refusal", err)
 	}
 }
