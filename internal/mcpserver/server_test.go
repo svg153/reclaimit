@@ -287,6 +287,9 @@ func TestServerProtocolInspectAndExplainConfinePaths(t *testing.T) {
 	if err := os.Mkdir(build, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Mkdir(filepath.Join(root, "ordinary"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	sentinel := filepath.Join(build, "sentinel.txt")
 	if err := os.WriteFile(sentinel, []byte("unchanged"), 0o600); err != nil {
 		t.Fatal(err)
@@ -369,15 +372,23 @@ func TestServerProtocolInspectAndExplainConfinePaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unsafePaths := []string{
+	refusedPaths := []string{
 		outsideRelative,
 		outsideBuild,
+		"",
+		".",
+		"build//nested",
+		"build\\sentinel.txt",
+		"C:drive-relative",
+		strings.Repeat("x", 257),
+		"missing",
+		"ordinary",
 	}
 	if symlinkAvailable {
-		unsafePaths = append(unsafePaths, filepath.Join("escape", "build"))
+		refusedPaths = append(refusedPaths, filepath.Join("escape", "build"))
 	}
 	for _, name := range []string{"inspect", "explain"} {
-		for _, path := range unsafePaths {
+		for _, path := range refusedPaths {
 			result, callErr := clientSession.CallTool(context.Background(), &mcp.CallToolParams{
 				Name: name, Arguments: map[string]any{"path": path},
 			})
