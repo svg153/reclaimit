@@ -2,6 +2,54 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.11.0](https://github.com/svg153/reclaimit/compare/v0.10.0...v0.11.0) (2026-12-16)
+
+
+### Features
+
+* **artifacts:** inventory active versioned installs ([#165](https://github.com/svg153/reclaimit/issues/165)) ([990d287](https://github.com/svg153/reclaimit/commit/990d287af084ad9de648118bffac2df75152be03))
+* **classify:** add git-aware safety classifier for agent artifacts ([#146](https://github.com/svg153/reclaimit/issues/146)) ([72f8143](https://github.com/svg153/reclaimit/commit/72f8143f2b13993b1a7f61c81493ed4b8f4974e8))
+* **clean:** record quarantine outcomes in local history ([#215](https://github.com/svg153/reclaimit/issues/215)) ([b20a5af](https://github.com/svg153/reclaimit/commit/b20a5af51a62b5a49d82c039354478c9e171e363))
+* **cli:** export target-based cleanup plans ([#213](https://github.com/svg153/reclaimit/issues/213)) ([5708c8c](https://github.com/svg153/reclaimit/commit/5708c8c173485edade2112e843fa0e7f1ebb3edf))
+* **cli:** expose explicit Docker provider inventory ([#166](https://github.com/svg153/reclaimit/issues/166)) ([fde6a47](https://github.com/svg153/reclaimit/commit/fde6a4714bc7cc975fd5ee8dfa624b371e4bdcbc))
+* **cli:** redact anonymous rule outputs ([#198](https://github.com/svg153/reclaimit/issues/198)) ([33c818e](https://github.com/svg153/reclaimit/commit/33c818ee853e2b63b8ed1cf3db4bc157463fbf87))
+* **history:** add bounded cleanup journal retention ([#216](https://github.com/svg153/reclaimit/issues/216)) ([984a0db](https://github.com/svg153/reclaimit/commit/984a0db93aef88aa8d53650eeb182b7d23ffb18c))
+* **history:** add versioned cleanup journal store ([#214](https://github.com/svg153/reclaimit/issues/214)) ([1851edd](https://github.com/svg153/reclaimit/commit/1851edd79e141cf232379f9e874db222975ae00f))
+* **history:** inspect private cleanup journal ([8d1d766](https://github.com/svg153/reclaimit/commit/8d1d766c946ea95bd3895631400f142fa4f5b503))
+* **history:** restore quarantined cleanup safely ([7534754](https://github.com/svg153/reclaimit/commit/7534754502891cb0e157385cdd1e1938e3d0e7e1)), closes [#170](https://github.com/svg153/reclaimit/issues/170)
+* **mcp:** add bounded overview and list tools ([272a383](https://github.com/svg153/reclaimit/commit/272a3835a65bf33068e4dcd6097e9db1a185fc78))
+* **mcp:** add confined inspect and explain tools ([300a2de](https://github.com/svg153/reclaimit/commit/300a2dee5172450f0b760156db758e6031689f1a))
+* **mcp:** bootstrap read-only stdio server ([8bd8288](https://github.com/svg153/reclaimit/commit/8bd8288922e4cfd14aeb9426d5c5318aa121dbd1))
+* **policy:** add typed safety evaluation vocabulary ([#204](https://github.com/svg153/reclaimit/issues/204)) ([951cc54](https://github.com/svg153/reclaimit/commit/951cc54159aa76b13580ebb69401379d3e53928e))
+* **policy:** bind plans to policy fingerprints ([#205](https://github.com/svg153/reclaimit/issues/205)) ([c049d0d](https://github.com/svg153/reclaimit/commit/c049d0d663f365b27a304bf79a853e7329fd0a0d))
+* **process:** define injectable activity evidence ([#208](https://github.com/svg153/reclaimit/issues/208)) ([f417e80](https://github.com/svg153/reclaimit/commit/f417e80c2ff274e473e000d802a0d6214319e3c4))
+* **process:** inspect Linux process contexts ([#209](https://github.com/svg153/reclaimit/issues/209)) ([a2133b5](https://github.com/svg153/reclaimit/commit/a2133b505409dff60281460ce7795de5af2ece8a))
+* **providers:** add read-only Docker inventory API ([#166](https://github.com/svg153/reclaimit/issues/166)) ([c18f268](https://github.com/svg153/reclaimit/commit/c18f268255183161d7b211c6f64167ae915f18bb))
+* **sarif:** export repository hygiene findings ([#221](https://github.com/svg153/reclaimit/issues/221)) ([971d066](https://github.com/svg153/reclaimit/commit/971d066169a0ff98d0667f013b410b7869b33524))
+* **scanner:** add curated ecosystem artifacts ([#199](https://github.com/svg153/reclaimit/issues/199)) ([daae8b7](https://github.com/svg153/reclaimit/commit/daae8b766d93d8668a5552f2eec12f3c9ff7ea6c))
+* **scanner:** add field-evidence cache and agent-artifact categories ([#143](https://github.com/svg153/reclaimit/issues/143)) ([95a44d8](https://github.com/svg153/reclaimit/commit/95a44d8fe645d29b271bdd8c94c84b4475e47ecf))
+* **scanner:** add opt-in AI agent artifact paths ([#165](https://github.com/svg153/reclaimit/issues/165)) ([9ceca1a](https://github.com/svg153/reclaimit/commit/9ceca1a6a38726b53c85f111464aab979f61e4d6))
+* **scanner:** add project keep and review controls ([#207](https://github.com/svg153/reclaimit/issues/207)) ([013f713](https://github.com/svg153/reclaimit/commit/013f713a56b98b30003a37718838bd0a688185e9))
+* **scanner:** add project policy vocabulary ([#206](https://github.com/svg153/reclaimit/issues/206)) ([ff7d311](https://github.com/svg153/reclaimit/commit/ff7d31101bbec3f51ebe29a9c27647f7e5d27190))
+* **scanner:** add target-based selection API ([#212](https://github.com/svg153/reclaimit/issues/212)) ([373172e](https://github.com/svg153/reclaimit/commit/373172e5419732e17b06506af2cfdc832b232a82))
+* **scanner:** add versioned rule catalog schema ([#190](https://github.com/svg153/reclaimit/issues/190)) ([c5675ec](https://github.com/svg153/reclaimit/commit/c5675ec09ff62647762f36bf774a6f3cdc916137))
+* **scanner:** apply local rule packs during analysis ([#195](https://github.com/svg153/reclaimit/issues/195)) ([938725e](https://github.com/svg153/reclaimit/commit/938725ec21b8918b4590895d9ae28e7e7d4d100c))
+* **scanner:** bound total traversal work ([3f38975](https://github.com/svg153/reclaimit/commit/3f38975ab75edcc7b0cec62a8b6e828e41e6fb1c))
+* **scanner:** classify process activity for inactive projects ([#210](https://github.com/svg153/reclaimit/issues/210)) ([5e7e05d](https://github.com/svg153/reclaimit/commit/5e7e05d5a31bf9c29b40fd831171c82e4af870d3))
+* **scanner:** explain rule matches and exclusions ([#197](https://github.com/svg153/reclaimit/issues/197)) ([d17aa6c](https://github.com/svg153/reclaimit/commit/d17aa6c173db1655300ea94d16be951a59a788e2))
+* **scanner:** revalidate custom rules before clean ([#196](https://github.com/svg153/reclaimit/issues/196)) ([7ffaab0](https://github.com/svg153/reclaimit/commit/7ffaab0aa7598feb92e5aaec1b71dc085867f3e1))
+* **scanner:** validate local rule packs ([#194](https://github.com/svg153/reclaimit/issues/194)) ([04288c2](https://github.com/svg153/reclaimit/commit/04288c2954d1ee227e882aa55f735fa2ab398d66))
+* **scanner:** version reports and cleanup plans with catalog ([#192](https://github.com/svg153/reclaimit/issues/192)) ([d7c8272](https://github.com/svg153/reclaimit/commit/d7c8272b7a5e9d9464bb1473a36b541cebfe6514))
+
+
+### Bug Fixes
+
+* **classify:** protect local worktree data ([#185](https://github.com/svg153/reclaimit/issues/185)) ([3209218](https://github.com/svg153/reclaimit/commit/3209218fc08d73f19d34f938ddf09791557bc3fc))
+* **classify:** review orphan and cached remote evidence ([#188](https://github.com/svg153/reclaimit/issues/188)) ([480dc82](https://github.com/svg153/reclaimit/commit/480dc82c726d2c7cb57134f1aed798b56a3d4e22))
+* **clean:** recheck process activity before quarantine ([#211](https://github.com/svg153/reclaimit/issues/211)) ([eddf052](https://github.com/svg153/reclaimit/commit/eddf0522475732f212ae2841995b7b77aaa22a74))
+* **clean:** unify fail-closed admission and path containment ([#187](https://github.com/svg153/reclaimit/issues/187)) ([68528c9](https://github.com/svg153/reclaimit/commit/68528c9064be7fa701477276c0d8fc9cdfa7270f))
+* **scanner:** require project evidence for broad names ([#186](https://github.com/svg153/reclaimit/issues/186)) ([ef04b7c](https://github.com/svg153/reclaimit/commit/ef04b7c274f61b85a5b6d9240225237bc5d78687))
+
 ## [0.10.0](https://github.com/svg153/reclaimit/compare/v0.9.0...v0.10.0) (2026-09-16)
 
 
