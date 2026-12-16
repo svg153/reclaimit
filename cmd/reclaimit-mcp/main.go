@@ -56,7 +56,9 @@ func run(args []string, input io.Reader, output, diagnostics io.Writer) int {
 		MaxLineLength: 1 << 20,
 	}
 	if err := serveMCP(ctx, server, transport); err != nil {
-		_, _ = fmt.Fprintf(diagnostics, "mcp server stopped: %v\n", err)
+		if _, writeErr := fmt.Fprintf(diagnostics, "mcp server stopped: %v\n", err); writeErr != nil {
+			return 1
+		}
 		return 1
 	}
 	return 0
