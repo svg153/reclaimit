@@ -89,6 +89,9 @@ func TestClassifyResponseCapsEntriesAndPaths(t *testing.T) {
 	output, err := classifyFromReport(report,root)
 	if err != nil { t.Fatal(err) }
 	if len(output.Entries)>maxClassifyEntries || !output.EntriesTruncated { t.Fatalf("uncapped output: %+v",output) }
+	if _, err := classifyFromReport(artifacts.Report{Summaries: []artifacts.VerdictSummary{{Verdict: strings.Repeat("x", maxStructuredBytes), Count: 1}}}, root); err == nil {
+		t.Fatal("oversized classification response was returned")
+	}
 	if got,err:=classifyRelativePath(root,filepath.Join(root,"a")); err!=nil || got!="a" { t.Fatalf("short path=%q err=%v",got,err) }
 	if _,err:=classifyRelativePath(root,filepath.Join(t.TempDir(),"outside")); err==nil { t.Fatal("outside path accepted") }
 }
