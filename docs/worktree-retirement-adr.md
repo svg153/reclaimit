@@ -1,7 +1,7 @@
 # ADR: Safe retirement of Git worktrees
 
 **Roadmap requirement:** P05 / #171  
-**Status:** Decision proposal for maintainer review  
+**Status:** Accepted for roadmap requirement #171  
 **Scope:** Read-only planning and future implementation boundaries. This ADR adds no removal behavior.
 
 ## Context
@@ -19,7 +19,7 @@ Poo provides a useful comparison, pinned here to commit [1ba30a6f224f19b4c3973a2
 | Refuse retirement | Preserves the original worktree whenever dirty, ignored, nested, detached, or unverifiable data is present. No backup or restore race is introduced. | Does not reclaim the worktree's space when its state is uncertain or locally unique. |
 | Backup, then restore on request | Could permit explicit retirement if a complete verified copy exists outside the worktree before removal. | Requires exact inventory, sufficient space, durable writes, metadata policy, safe no-overwrite restore, and proof that every item was copied and can be restored. A size estimate or successful copy alone is insufficient. |
 
-The default and only behavior proposed here is refusal for any user work or unknown state. A future, separately reviewed opt-in implementation may consider backup/restore after it meets every gate below. No new implementation issue is opened by this ADR: there is no dedicated open issue for retirement, and this decision does not authorize removal. If maintainers later choose the backup option, create or reuse an implementation issue only after reviewing the acceptance criteria and dependencies.
+The default and only behavior adopted here is refusal for any user work or unknown state. A future, separately reviewed opt-in implementation may consider backup/restore after it meets every gate below. No new implementation issue is opened by this ADR: there is no dedicated open issue for retirement, and this decision does not authorize removal. If maintainers later choose the backup option, create or reuse an implementation issue only after reviewing the acceptance criteria and dependencies.
 
 ## Required invariants for any future implementation
 
