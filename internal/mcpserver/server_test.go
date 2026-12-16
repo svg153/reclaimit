@@ -158,7 +158,7 @@ func TestServerProtocolOverviewAndListTools(t *testing.T) {
 			continue
 		}
 		wire, wireErr := json.Marshal(result)
-		if wireErr != nil || len(wire) > 32*1024 || strings.Contains(string(encoded), root) {
+		if wireErr != nil || len(wire) > maxResponseBytes || strings.Contains(string(encoded), root) {
 			t.Errorf("%s response exceeds the size/privacy contract: bytes=%d contains_absolute_root=%v err=%v", name, len(wire), strings.Contains(string(encoded), root), wireErr)
 		}
 		if name == "overview" {
