@@ -88,3 +88,24 @@ func TestProfileAllowsRejectsUnknownValues(t *testing.T) {
 		t.Fatal("unknown policy values must never be allowed")
 	}
 }
+
+func TestEvaluatePolicyUnknownProjectOverrideFailsClosed(t *testing.T) {
+	decision := EvaluatePolicy(PolicyInput{
+		Risk: PolicyRiskLow, Activity: ActivityActive, Cost: CostLow,
+		Profile: ProfileExpanded, ProjectOverride: ProjectOverrideMode("delete"),
+	})
+	if decision.Included || decision.AutoEligible || !decision.Keep || !decision.ReviewOnly {
+		t.Fatalf("unknown project override did not fail closed: %+v", decision)
+	}
+}
+
+func TestProjectPolicyFingerprintIsBoundedToExplicitContent(t *testing.T) {
+	base := PolicyFingerprint(ProfileBalanced)
+	if got := PolicyFingerprintWithProject(ProfileBalanced, ""); got != base {
+		t.Fatalf("empty project policy fingerprint = %q, want base %q", got, base)
+	}
+	first := PolicyFingerprintWithProject(ProfileBalanced, "project-policy-a")
+	if first == base || first == PolicyFingerprintWithProject(ProfileBalanced, "project-policy-b") {
+		t.Fatalf("project policy was not included in policy fingerprint: %q", first)
+	}
+}

@@ -35,6 +35,7 @@ type AnalyzeOptions struct {
 	OlderThan         time.Duration
 	InactiveProjects  time.Duration
 	RiskProfile       string
+	ProjectPolicyFile string
 	IncludeCategories []string
 	ExcludeCategories []string
 	ExcludeGroups     []string
@@ -137,12 +138,20 @@ func AnalyzeWithContext(ctx context.Context, command string, opts AnalyzeOptions
 	}
 
 	started := time.Now()
+	projectPolicy := ProjectPolicy{Overrides: map[string]ProjectOverride{}}
+	if opts.ProjectPolicyFile != "" {
+		projectPolicy, err = LoadProjectPolicy(opts.ProjectPolicyFile, opts.Root)
+		if err != nil {
+			return Report{}, err
+		}
+	}
+	policyFingerprint := PolicyFingerprintWithProject(legacyProfile(opts.RiskProfile), projectPolicy.Fingerprint)
 	report := Report{
 		Command:            command,
 		Root:               opts.Root,
 		RuleCatalogVersion: RuleCatalogVersion,
 		PolicyVersion:      PolicyVersion,
-		PolicyFingerprint:  PolicyFingerprint(legacyProfile(opts.RiskProfile)),
+		PolicyFingerprint:  policyFingerprint,
 	}
 	filesystemBytes, freeBytes, availableBytes := filesystem.FilesystemUsage(opts.Root)
 	report.FilesystemBytes = filesystemBytes
@@ -159,6 +168,7 @@ func AnalyzeWithContext(ctx context.Context, command string, opts AnalyzeOptions
 		logger:         logger,
 		operations:     defaultScanOperations,
 		projects:       make(map[string]*projectActivity),
+		projectPolicy:  projectPolicy,
 	}
 
 	entries, err := sc.operations.readDir(opts.Root)
@@ -230,6 +240,7 @@ type scanContext struct {
 	logger         *slog.Logger
 	operations     scanOperations
 	projects       map[string]*projectActivity
+	projectPolicy  ProjectPolicy
 
 	mu                   sync.Mutex
 	entriesScanned       atomic.Int64
@@ -490,11 +501,14 @@ func (sc *scanContext) groupFor(path string) string {
 func (sc *scanContext) addCandidate(candidate Candidate) {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
-	profile := legacyProfile(sc.opts.RiskProfile)
 	candidate.policyVersion = PolicyVersion
-	candidate.policySnapshot = PolicyFingerprint(profile)
+	candidate.policySnapshot = sc.report.PolicyFingerprint
 	if rule, ok := ruleByID(sc.opts.Catalog, candidate.CategoryKey); ok {
-		candidate.policy = fingerprintCandidatePolicy(profile, rule)
+		candidate.policy = fingerprintCandidatePolicySnapshot(candidate.policySnapshot, rule)
+		if override, found := sc.projectPolicy.OverrideFor(candidate.Group); found {
+			candidate.ProjectOverride = override.Mode
+			candidate.PolicyReviewOnly = true
+		}
 	}
 	key := candidate.CategoryKey + ":" + candidate.Path
 	if _, exists := sc.candidateByKey[key]; exists {
