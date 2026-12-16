@@ -108,3 +108,11 @@ func TestPlanPreviewHandlesShortRelativePaths(t *testing.T) {
 	})
 	if err != nil || result == nil || result.IsError { t.Fatalf("short-path preview result=%v err=%v", result, err) }
 }
+
+func TestPlanRelativePathAcceptsSingleCharacterChild(t *testing.T) {
+	root := t.TempDir()
+	got, err := planRelativePath(root, filepath.Join(root, "a"))
+	if err != nil || got != "a" {
+		t.Fatalf("planRelativePath returned %q, %v; want relative path a", got, err)
+	}
+}
