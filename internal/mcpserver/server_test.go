@@ -162,21 +162,13 @@ func TestServerProtocolOverviewAndListTools(t *testing.T) {
 			t.Errorf("%s response exceeds the size/privacy contract: bytes=%d contains_absolute_root=%v err=%v", name, len(wire), strings.Contains(string(encoded), root), wireErr)
 		}
 		if name == "overview" {
-			var output struct {
-				Categories     []json.RawMessage `json:"categories"`
-				DepthTruncated *bool             `json:"depth_truncated"`
-			}
-			if err := json.Unmarshal(encoded, &output); err != nil || output.DepthTruncated == nil || !*output.DepthTruncated || len(output.Categories) > 32 {
+			var output overviewOutput
+			if err := json.Unmarshal(encoded, &output); err != nil || !output.DepthTruncated || len(output.Categories) > maxCategories {
 				t.Errorf("overview response omitted bounded categories or depth truncation: %s (%v)", encoded, err)
 			}
 		} else {
-			var output struct {
-				Items          []struct {
-					Path string `json:"path"`
-				} `json:"items"`
-				DepthTruncated *bool `json:"depth_truncated"`
-			}
-			if err := json.Unmarshal(encoded, &output); err != nil || output.DepthTruncated == nil || !*output.DepthTruncated || len(output.Items) > 100 {
+			var output listOutput
+			if err := json.Unmarshal(encoded, &output); err != nil || !output.DepthTruncated || len(output.Items) > maxListItems {
 				t.Errorf("list response omitted bounded items or depth truncation: %s (%v)", encoded, err)
 				continue
 			}
