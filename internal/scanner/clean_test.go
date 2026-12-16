@@ -669,7 +669,7 @@ func TestCleanHistoryTracksDeletedAndSkippedCandidates(t *testing.T) {
 }
 
 func TestCleanHistoryWriteFailuresPreserveCandidateData(t *testing.T) {
-	for _, stage := range []string{"prepared", "quarantined"} {
+	for _, stage := range []string{"prepared", "quarantined", "deleted"} {
 		t.Run(stage, func(t *testing.T) {
 			root, _, path, catalog, candidates := customCleanCandidate(t)
 			directory := filepath.Join(t.TempDir(), "history")
