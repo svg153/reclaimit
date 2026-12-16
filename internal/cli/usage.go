@@ -110,6 +110,8 @@ Flags:
       report review-only projects inactive longer than DURATION (for example 90d)
   -risk-profile conservative|balanced|expanded
       choose how broad cleanup candidate detection should be
+  -project-policy FILE
+      explicitly load local project keep/review controls for analyze or clean
   -workers N
       maximum concurrent workers across the complete traversal
   -out FILE

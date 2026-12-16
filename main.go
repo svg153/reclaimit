@@ -273,11 +273,12 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		}
 
 		cleanResult, err := scanner.CleanWithContext(ctx, report.SelectedCandidates, scanner.CleanOptions{
-			DryRun:      cfg.DryRun,
-			Logger:      cfg.Logger,
-			Root:        report.Root,
-			Catalog:     analyzeOpts.Catalog,
-			RiskProfile: cfg.RiskProfile,
+			DryRun:            cfg.DryRun,
+			Logger:            cfg.Logger,
+			Root:              report.Root,
+			Catalog:           analyzeOpts.Catalog,
+			RiskProfile:       cfg.RiskProfile,
+			ProjectPolicyFile: cfg.ProjectPolicyFile,
 		})
 		if err != nil {
 			return exitf(stderr, "error: %v\n", err)
@@ -438,6 +439,7 @@ func toScannerOpts(cfg cli.Options) scanner.AnalyzeOptions {
 		OlderThan:         cfg.OlderThan,
 		InactiveProjects:  cfg.InactiveProjects,
 		RiskProfile:       cfg.RiskProfile,
+		ProjectPolicyFile: cfg.ProjectPolicyFile,
 		IncludeCategories: cfg.IncludeCategories,
 		ExcludeCategories: cfg.ExcludeCategories,
 		ExcludeGroups:     cfg.ExcludeGroups,

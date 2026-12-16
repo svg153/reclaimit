@@ -77,6 +77,12 @@ Existing category keys are part of the report and CLI contract. New evidence che
 
 Basename categories for `target`, `build`, and `dist` require a recognized project manifest in the containing project tree. Generic `.cache` remains review only. Unknown or absent evidence excludes the directory from candidates. Until a category has evidence-driven matching, it remains review or opt-in.
 
+## Local project controls
+
+`--project-policy FILE` explicitly loads a local JSON file for `analyze`, `clean`, or `tui`; there is no environment-variable lookup or implicit policy discovery. Version 1 accepts project entries with a root-relative `path` and a `mode` of `keep` or `review`. Each path must resolve to a recognized project inside the scan root. Unknown fields or versions, malformed paths, unresolved paths, and duplicate canonical paths fail closed.
+
+`keep` holds the project's generated candidates out of selection. `review` keeps candidates visible in reports as report-only, but excludes them from selection and cleanup plans. Neither mode can bypass the immutable hard-deny floor, risk-profile restrictions, or explicit opt-in requirement. The policy's canonical contents are included in the report and cleanup-plan fingerprint; changing the file invalidates an earlier plan. Existing users migrate by creating a local version 1 file and passing `--project-policy` explicitly.
+
 ## BDD scenarios
 
 ### Recognized project artifact
