@@ -18,10 +18,10 @@ func TestRunRejectsInvalidArgumentsAndRoots(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, args := range map[string][]string{
-		"missing-root": nil,
-		"unknown-flag": {"--unknown"},
+		"missing-root":   nil,
+		"unknown-flag":   {"--unknown"},
 		"extra-argument": {"--root", t.TempDir(), "outside"},
-		"non-directory": {"--root", file},
+		"non-directory":  {"--root", file},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var stderr bytes.Buffer
