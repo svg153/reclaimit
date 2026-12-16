@@ -2,6 +2,7 @@ package artifacts
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,7 +17,7 @@ func TestClassifyRefusesOversizedTreeWithoutPartialReport(t *testing.T) {
 		if err := os.WriteFile(name, []byte("x"), 0o600); err != nil { t.Fatal(err) }
 	}
 	report, err := Classify(context.Background(), Options{Root: root})
-	if err == nil { t.Fatal("Classify accepted a tree beyond its finite traversal and size-walk budget") }
+	if !errors.Is(err, ErrTraversalBudgetExceeded) { t.Fatalf("error=%v, want finite traversal refusal", err) }
 	if len(report.Entries) != 0 || len(report.Summaries) != 0 {
 		t.Fatalf("budget refusal returned partial report: %+v", report)
 	}
