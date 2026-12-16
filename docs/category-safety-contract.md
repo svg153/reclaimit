@@ -80,3 +80,26 @@ For broad generated directory names, a recognized project manifest is necessary 
 ## Cleanup admission
 
 Cleanup revalidates the scan root and candidate relationship immediately before quarantine. Candidates equal to or outside the scan root, candidates with symbolic-link or reparse-point ancestors, and paths inside `.git`, `.hg`, or `.svn` metadata are skipped. Project markers and Git tracking/ignore state for evidence-based categories are checked again before the candidate is detached. Selection manifests and cleanup plans are compared against a fresh scan, and cleanup repeats admission after import before mutation. If Git or filesystem state cannot be verified, cleanup keeps the data.
+
+## Adversarial regression matrix
+
+The cross-platform CI job runs selected safety tests in the root package
+(reviewed plans), `internal/artifacts` (Git provenance), and `internal/scanner`
+(candidate admission and quarantine) on Linux, Windows, and macOS. Git fixtures
+use local temporary bare repositories and make no network requests. The
+following cases define the regression contract:
+
+| Invariant | Regression fixture |
+| --- | --- |
+| Dirty, staged, untracked, ignored, or nested Git data is never called safe | `TestClassifyPushedWithLocalData` |
+| Missing, malformed, or dangling `.git` metadata remains review-only; stale remote refs do not imply live verification | `TestClassify`, `TestClassifyStaleRemoteTrackingRefIsReviewOnly` |
+| Tracked or ignored generated directories and generic names without project evidence remain protected | `TestAnalyzeExcludesTrackedAndIgnoredGenericDirectories`, `TestCleanRevalidatesTrackedAndIgnoredGenericArtifacts` |
+| Symlink/junction ancestors and paths outside the scan root are rejected | `TestCleanRejectsCandidateBehindSymlinkedParent`, `TestCleanRejectsCandidateOutsideScanRoot`, `TestCleanSkipsSymbolicLinks` |
+| Imported plans and selections are compared with current candidate state | `TestSelectionManifestImportReportsChangedCandidate`, `TestCleanupPlanCLIRequiresReviewAndFailsClosed`, `TestCleanupPlanRoundTripAndValidation` |
+| Permission failures are reported or skipped without changing protected data | `TestAnalyzeSkipsPermissionDeniedDir`, `TestDryRunPermissionError`, `TestCleanPermissionDeniedRenameFailsClosed`, `TestQuarantineRejectsUnsafePathAndReportsVerificationFailures` |
+| Replacement, identity, or content changes at the preflight/quarantine boundary preserve data | `TestCleanQuarantinesReplacementInsteadOfDeletingIt`, `TestCleanPreservesCandidateChangedInsideQuarantine`, `TestQuarantineSkipsChangedIdentityAndSize` |
+
+Permission and link tests report explicit skip reasons when host privileges or
+filesystem capabilities prevent a fixture. The Windows suite uses a directory
+junction for parent-link coverage. CI output must be reviewed for those skips;
+they do not count as evidence that the unsupported platform case passed.

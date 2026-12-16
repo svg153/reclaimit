@@ -3,6 +3,8 @@ package scanner
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -122,20 +124,31 @@ func TestDryRunDoesNotAffectClean(t *testing.T) {
 	}
 }
 
-// TestDryRunPermissionError returns error on permission-denied.
+// TestDryRunPermissionError verifies that unreadable candidate data fails
+// closed where the host enforces Unix directory permissions.
 func TestDryRunPermissionError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission semantics; Windows access-denied is covered by injected operation failures")
+	}
+	if os.Getuid() == 0 {
+		t.Skip("root bypasses permission checks; injected operation failures cover the safety decision")
+	}
 	root := t.TempDir()
 	target := filepath.Join(root, "protected")
 	mustMkdir(t, target)
 	mustWriteFile(t, filepath.Join(target, "f.txt"), "x")
+	if err := os.Chmod(target, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(target, 0o700) })
 
 	candidates := []Candidate{{root: root, Path: target, Bytes: 1, IsDir: true}}
 	total, err := DryRun(candidates)
-	if err != nil {
-		t.Fatalf("DryRun normal: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "dry-run failed") {
+		t.Fatalf("DryRun permission outcome = total %d, error %v; want a fail-closed error", total, err)
 	}
-	if total != 1 {
-		t.Fatalf("want 1, got %d", total)
+	if total != 0 {
+		t.Fatalf("DryRun counted unreadable candidate bytes: %d", total)
 	}
 }
 
