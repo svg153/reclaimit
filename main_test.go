@@ -152,8 +152,11 @@ func TestRunCleanRevalidatesExplicitRulePackCandidates(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("clean returned %d: %s", code, stderr.String())
 	}
-	if _, err := os.Stat(target); !os.IsNotExist(err) {
-		t.Fatalf("custom clean candidate remains, stat error=%v; output=%s", err, stdout.String())
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("candidate was removed without verified inactive activity: %v; output=%s", err, stdout.String())
+	}
+	if !strings.Contains(stdout.String(), "process activity could not be verified; candidate kept") {
+		t.Fatalf("clean did not report the fail-closed process check: %s", stdout.String())
 	}
 }
 
@@ -1348,7 +1351,7 @@ func TestRunTUIError(t *testing.T) {
 	}
 }
 
-func TestRunCleanDeletesCandidate(t *testing.T) {
+func TestRunCleanKeepsCandidateWhenProcessActivityIsUnknown(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(root, "node_modules")
 	mustMkdirRootTest(t, target)
@@ -1360,10 +1363,10 @@ func TestRunCleanDeletesCandidate(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code=%d stderr=%q", code, stderr.String())
 	}
-	if _, err := os.Stat(target); !os.IsNotExist(err) {
-		t.Fatalf("candidate still exists: %v", err)
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("candidate was removed without verified inactive activity: %v", err)
 	}
-	if !strings.Contains(stdout.String(), "[CLEAN] Deleted 1 B") {
+	if !strings.Contains(stdout.String(), "process activity could not be verified; candidate kept") || !strings.Contains(stdout.String(), "skipped 1") {
 		t.Fatalf("unexpected output: %s", stdout.String())
 	}
 }

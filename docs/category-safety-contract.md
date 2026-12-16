@@ -149,6 +149,8 @@ For broad generated directory names, a recognized project manifest is necessary 
 
 Cleanup revalidates the scan root and candidate relationship immediately before quarantine. Candidates equal to or outside the scan root, candidates with symbolic-link or reparse-point ancestors, and paths inside `.git`, `.hg`, or `.svn` metadata are skipped. Project markers and Git tracking/ignore state for evidence-based categories are checked again before the candidate is detached. Selection manifests and cleanup plans are compared against a fresh scan, and cleanup repeats admission after import before mutation. If Git or filesystem state cannot be verified, cleanup keeps the data.
 
+Cleanup also rechecks project process activity after filesystem preflight and immediately before quarantine. Only an explicit `inactive` result permits cleanup. Active or recent activity, unknown or ambiguous context, inaccessible proc entries, unsupported platforms, invalid adapter states, and adapter errors keep the candidate. The Linux adapter reads `/proc/<pid>/comm` and resolved `cwd` only; it never reads command arguments or environments, requests privileges, or terminates processes. A process is associated only when its resolved working directory is within the candidate's verified project root. If no active process can be verified, the result remains unknown rather than assuming inactivity. Windows and macOS currently use an explicit unsupported fallback, so cleanup keeps candidates there until a reliable read-only adapter exists. Reports and logs include only generic activity states and reasons, not process names, arguments, or working directories.
+
 ## Adversarial regression matrix
 
 The cross-platform CI job runs selected safety tests in the root package

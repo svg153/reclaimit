@@ -112,12 +112,12 @@ func TestDryRunDoesNotAffectClean(t *testing.T) {
 	}
 
 	// Now Clean — should delete
-	deleted, err := Clean(candidates)
+	result, err := CleanWithOptions(candidates, inactiveCleanOptions(CleanOptions{Root: root}))
 	if err != nil {
-		t.Fatalf("Clean: %v", err)
+		t.Fatalf("CleanWithOptions: %v", err)
 	}
-	if deleted != 1 {
-		t.Fatalf("clean deleted: want 1, got %d", deleted)
+	if result.DeletedBytes != 1 {
+		t.Fatalf("clean deleted: want 1, got %d", result.DeletedBytes)
 	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
 		t.Fatalf("target not deleted by Clean")

@@ -96,8 +96,11 @@ func TestCleanupPlanCLIRequiresReviewAndFailsClosed(t *testing.T) {
 	if !strings.Contains(stdout.String(), "[CLEAN]") {
 		t.Fatalf("plan apply did not report cleanup: %s", stdout.String())
 	}
-	if _, err := os.Stat(candidate); !os.IsNotExist(err) {
-		t.Fatalf("plan apply should remove candidate, stat error=%v", err)
+	if _, err := os.Stat(candidate); err != nil {
+		t.Fatalf("plan apply removed candidate without verified inactive activity: %v", err)
+	}
+	if !strings.Contains(stdout.String(), "process activity could not be verified; candidate kept") {
+		t.Fatalf("plan apply did not report the fail-closed process check: %s", stdout.String())
 	}
 
 	if err := os.MkdirAll(candidate, 0o755); err != nil {
