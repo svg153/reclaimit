@@ -27,48 +27,48 @@ func (s *stringList) Set(value string) error {
 }
 
 type Options struct {
-	Command            string
-	HelpTopic          string
-	DiffBefore         string
-	DiffAfter          string
-	Root               string
-	Format             string
-	GroupMode          string
-	GroupDepth         int
-	TopFiles           int
-	TopGroups          int
-	TopEntries         int
-	MinCandidateSize   int64
-	MaxDepth           int
-	Workers            int
-	OlderThan          time.Duration
-	InactiveProjects   time.Duration
-	RiskProfile        string
-	SelectionExport    string
-	SelectionImport    string
-	PlanExport         string
-	PlanImport         string
-	TargetFreeBytes    int64
-	TargetFreeSet      bool
-	OutFile            string
-	IgnoreFile         string
-	RulesFile          string
-	ProjectPolicyFile  string
-	RulePath           string
-	HistoryID          string
-	HistoryItemID      string
-	HistoryDestination string
-	IncludeCategories  []string
-	ExcludeCategories  []string
-	ExcludeGroups      []string
-	ExcludePaths       []string
-	Yes                bool
-	DryRun             bool
-	Quiet              bool
-	Anonymous          bool
-	VerifyRemote       bool
-	LogLevel           string
-	Logger             *slog.Logger
+	Command           string
+	HelpTopic         string
+	DiffBefore        string
+	DiffAfter         string
+	Root              string
+	Format            string
+	GroupMode         string
+	GroupDepth        int
+	TopFiles          int
+	TopGroups         int
+	TopEntries        int
+	MinCandidateSize  int64
+	MaxDepth          int
+	Workers           int
+	OlderThan         time.Duration
+	InactiveProjects  time.Duration
+	RiskProfile       string
+	SelectionExport   string
+	SelectionImport   string
+	PlanExport        string
+	PlanImport        string
+	TargetFreeBytes   int64
+	TargetFreeSet     bool
+	OutFile           string
+	IgnoreFile        string
+	RulesFile         string
+	ProjectPolicyFile string
+	RulePath          string
+	HistoryID         string
+	HistoryItemID     string
+	Destination       string
+	IncludeCategories []string
+	ExcludeCategories []string
+	ExcludeGroups     []string
+	ExcludePaths      []string
+	Yes               bool
+	DryRun            bool
+	Quiet             bool
+	Anonymous         bool
+	VerifyRemote      bool
+	LogLevel          string
+	Logger            *slog.Logger
 }
 
 func ParseConfig(args []string) (Options, error) {
@@ -221,7 +221,7 @@ func ParseConfig(args []string) (Options, error) {
 	}
 	if cfg.Command == "history-restore" {
 		fs.StringVar(&cfg.HistoryItemID, "item-id", "", "quarantined history item ID")
-		fs.StringVar(&cfg.HistoryDestination, "destination", "", "new destination path inside the recorded root")
+		fs.StringVar(&cfg.Destination, "destination", "", "new destination path inside the recorded root")
 	}
 	fs.StringVar(&cfg.Format, "format", cfg.Format, "output format: plain, markdown or json")
 	fs.StringVar(&cfg.GroupMode, "group-mode", cfg.GroupMode, "group candidates by repo or depth")
@@ -321,7 +321,7 @@ func ParseConfig(args []string) (Options, error) {
 		return cfg, errors.New("history show requires --id")
 	}
 	if cfg.Command == "history-restore" {
-		if cfg.HistoryID == "" || cfg.HistoryItemID == "" || cfg.HistoryDestination == "" {
+		if cfg.HistoryID == "" || cfg.HistoryItemID == "" || cfg.Destination == "" {
 			return cfg, errors.New("history restore requires --id, --item-id, and --destination")
 		}
 		if cfg.Format != "plain" {
