@@ -98,10 +98,18 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	}
 	cfg.Logger = logger.NewLogger(cfg.LogLevel, stderr)
 
+	analyzeOpts := toScannerOpts(cfg)
+	if cfg.RulesFile != "" {
+		catalog, err := scanner.LoadUserRulePack(cfg.RulesFile)
+		if err != nil {
+			return exitf(stderr, "error: %v\n", err)
+		}
+		analyzeOpts.Catalog = catalog
+	}
 	report, err := scanner.AnalyzeWithContext(
 		ctx,
 		cfg.Command,
-		toScannerOpts(cfg),
+		analyzeOpts,
 		cfg.Logger,
 	)
 	if err != nil {

@@ -12,7 +12,11 @@ func builtInRuleByID(id string) (Rule, bool) {
 }
 
 func hasCategoryEvidence(ctx context.Context, path, category, root string) bool {
-	rule, ok := builtInRuleByID(category)
+	return hasCategoryEvidenceInCatalog(ctx, path, category, root, builtInCatalogData)
+}
+
+func hasCategoryEvidenceInCatalog(ctx context.Context, path, category, root string, catalog RuleCatalog) bool {
+	rule, ok := ruleByID(catalog, category)
 	if !ok || !ruleNeedsEvidence(rule.Evidence) {
 		return true
 	}

@@ -186,6 +186,19 @@ func TestParseConfigRulesValidateRequiresExplicitLocalFile(t *testing.T) {
 	}
 }
 
+func TestParseConfigAllowsRulesFileForAnalyzeOnly(t *testing.T) {
+	cfg, err := ParseConfig([]string{"analyze", "--rules-file", "team-rules.json"})
+	if err != nil {
+		t.Fatalf("ParseConfig analyze with rules file: %v", err)
+	}
+	if cfg.Command != "analyze" || cfg.RulesFile != "team-rules.json" {
+		t.Fatalf("analyze config = %+v", cfg)
+	}
+	if _, err := ParseConfig([]string{"clean", "--rules-file", "team-rules.json"}); err == nil {
+		t.Fatal("clean must reject --rules-file until clean revalidation is implemented")
+	}
+}
+
 // TestParseConfigHelpFlags validates help flag parsing.
 func TestParseConfigHelpFlags(t *testing.T) {
 	cfg, err := ParseConfig([]string{"--help"})

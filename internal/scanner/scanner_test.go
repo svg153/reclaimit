@@ -51,6 +51,145 @@ func TestAnalyzeFindsCandidatesAndGroupsByRepo(t *testing.T) {
 	}
 }
 
+func TestAnalyzeUsesExplicitUserRulePackWithSafeEvidence(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		marker     bool
+		tracked    bool
+		ignored    bool
+		wantCustom bool
+	}{
+		{name: "recognized marker and untracked path", marker: true, wantCustom: true},
+		{name: "missing marker", wantCustom: false},
+		{name: "tracked path", marker: true, tracked: true, wantCustom: false},
+		{name: "ignored path", marker: true, ignored: true, wantCustom: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			repo := filepath.Join(root, "project")
+			mustMkdir(t, filepath.Join(repo, ".git"))
+			gitRun(t, repo, "init")
+			if test.marker {
+				mustWriteFile(t, filepath.Join(repo, "go.mod"), "module fixture\n")
+			}
+			candidatePath := filepath.Join(repo, "generated-data")
+			mustMkdir(t, candidatePath)
+			mustWriteFile(t, filepath.Join(candidatePath, "data.bin"), "candidate data")
+			if test.ignored {
+				mustWriteFile(t, filepath.Join(repo, ".gitignore"), "generated-data/\n")
+			}
+			if test.tracked {
+				gitRun(t, repo, "add", "generated-data")
+				gitRun(t, repo, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-m", "tracked")
+			}
+			catalog := customTestCatalog(t)
+			report, err := AnalyzeWithOptions("analyze", AnalyzeOptions{
+				Root: root, GroupMode: "depth", GroupDepth: 1,
+				TopFiles: 10, TopGroups: 10, TopEntries: 10, MinCandidateSize: 1,
+				Catalog: catalog,
+			}, nil)
+			if err != nil {
+				t.Fatalf("Analyze returned error: %v", err)
+			}
+			found := false
+			for _, candidate := range report.Candidates {
+				if candidate.CategoryKey == "custom-generated" {
+					found = true
+					if candidate.RiskLevel != RiskReview {
+						t.Errorf("custom candidate risk = %q, want review", candidate.RiskLevel)
+					}
+				}
+			}
+			if found != test.wantCustom {
+				t.Fatalf("custom candidate found = %v, want %v; candidates=%+v", found, test.wantCustom, report.Candidates)
+			}
+		})
+	}
+}
+
+func TestAnalyzeCustomRuleCategoryFilters(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "project")
+	mustMkdir(t, filepath.Join(repo, ".git"))
+	gitRun(t, repo, "init")
+	mustWriteFile(t, filepath.Join(repo, "package.json"), "{}")
+	mustMkdir(t, filepath.Join(repo, "generated-data"))
+	mustWriteFile(t, filepath.Join(repo, "generated-data", "data.bin"), "candidate data")
+	catalog := customTestCatalog(t)
+	for _, test := range []struct {
+		name    string
+		include []string
+		exclude []string
+		want    bool
+	}{
+		{name: "included", include: []string{"custom-generated"}, want: true},
+		{name: "excluded", exclude: []string{"custom-generated"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			report, err := AnalyzeWithOptions("analyze", AnalyzeOptions{
+				Root: root, GroupMode: "depth", GroupDepth: 1, TopFiles: 10, TopGroups: 10,
+				TopEntries: 10, MinCandidateSize: 1, Catalog: catalog,
+				IncludeCategories: test.include, ExcludeCategories: test.exclude,
+			}, nil)
+			if err != nil {
+				t.Fatalf("Analyze returned error: %v", err)
+			}
+			found := false
+			for _, candidate := range report.Candidates {
+				found = found || candidate.CategoryKey == "custom-generated"
+			}
+			if found != test.want {
+				t.Fatalf("custom candidate found = %v, want %v", found, test.want)
+			}
+		})
+	}
+}
+
+func TestAnalyzeCustomRulesNeverMatchProtectedUserDataPaths(t *testing.T) {
+	for _, name := range []string{".ssh", ".aws", ".gnupg", ".kube", ".azure"} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			repo := filepath.Join(root, "project")
+			mustMkdir(t, filepath.Join(repo, ".git"))
+			gitRun(t, repo, "init")
+			mustWriteFile(t, filepath.Join(repo, "package.json"), "{}")
+			path := filepath.Join(repo, name)
+			mustMkdir(t, path)
+			mustWriteFile(t, filepath.Join(path, "data.bin"), "secret")
+			report, err := AnalyzeWithOptions("analyze", AnalyzeOptions{
+				Root: root, GroupMode: "depth", GroupDepth: 1, TopFiles: 10, TopGroups: 10,
+				TopEntries: 10, MinCandidateSize: 1, Catalog: customTestCatalog(t),
+			}, nil)
+			if err != nil {
+				t.Fatalf("Analyze returned error: %v", err)
+			}
+			for _, candidate := range report.Candidates {
+				if candidate.CategoryKey == "custom-generated" && candidate.Path == path {
+					t.Fatalf("protected path emitted as custom candidate: %+v", candidate)
+				}
+			}
+		})
+	}
+}
+
+func customTestCatalog(t *testing.T) RuleCatalog {
+	t.Helper()
+	rule := baseRule("custom-generated", "Generated data", "Locally generated project data.", RiskReview, "high", "Inspect and regenerate manually.", "test pack", RuleMatch{DirectoryNames: []string{"generated-data", ".ssh", ".aws", ".gnupg", ".kube", ".azure"}})
+	rule.Evidence = RuleEvidence{ParentAny: []string{"package.json", "go.mod"}, RequireUntracked: true, ExcludeIgnored: true}
+	catalog := BuiltInRuleCatalog()
+	catalog.Rules = append(catalog.Rules, rule)
+	return catalog
+}
+
+func gitRun(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	// #nosec G204 -- Test fixtures pass only literal git subcommands and temporary repository paths.
+	command := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("git %v failed: %v\n%s", args, err, output)
+	}
+}
+
 func TestExcludeGroupSkipsNestedCandidates(t *testing.T) {
 	root := t.TempDir()
 	workspace := filepath.Join(root, "workspace")
