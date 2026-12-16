@@ -3,7 +3,6 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -64,14 +63,22 @@ func TestServerProtocolBootstrapRejectsUnknownTools(t *testing.T) {
 		}
 	})
 	tools, err := clientSession.ListTools(context.Background(), &mcp.ListToolsParams{})
-	if err != nil || len(tools.Tools) != 0 {
-		t.Fatalf("bootstrap tools=%v err=%v, want no tools in Unit 1", tools, err)
+	if err != nil {
+		t.Fatalf("list tools: %v", err)
+	}
+	var names []string
+	for _, tool := range tools.Tools {
+		names = append(names, tool.Name)
+	}
+	sort.Strings(names)
+	if !reflect.DeepEqual(names, []string{"list", "overview"}) {
+		t.Fatalf("bootstrap tools=%v, want exactly overview and list", names)
 	}
 	result, err := clientSession.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "overview", Arguments: map[string]any{},
+		Name: "clean", Arguments: map[string]any{},
 	})
 	if err == nil && (result == nil || !result.IsError) {
-		t.Fatalf("unknown overview call result=%v err=%v, want rejection", result, err)
+		t.Fatalf("unknown clean call result=%v err=%v, want rejection", result, err)
 	}
 	data, err := os.ReadFile(fixture)
 	if err != nil || string(data) != "synthetic" {

@@ -20,7 +20,7 @@ const (
 	maxListItems                = 100
 	maxCategories               = 32
 	maxResponseBytes            = 32 * 1024
-	maxStructuredBytes          = 15 * 1024
+	maxStructuredBytes          = (maxResponseBytes - 1024) / 2
 	maxListPathBytes            = 64
 )
 
