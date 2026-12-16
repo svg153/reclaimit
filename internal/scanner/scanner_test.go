@@ -215,6 +215,8 @@ func mustMkdir(t *testing.T, path string) {
 		t.Fatalf("mkdir %s: %v", path, err)
 	}
 	if filepath.Base(path) == ".git" {
+		t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+		t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 		// #nosec G204 -- test helper invokes the fixed git executable to initialize fixtures.
 		cmd := exec.Command("git", "-C", filepath.Dir(path), "init", "-q")
 		if output, err := cmd.CombinedOutput(); err != nil {

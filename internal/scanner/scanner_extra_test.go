@@ -398,6 +398,8 @@ func TestAnalyzeExcludesTrackedAndIgnoredGenericDirectories(t *testing.T) {
 
 func runGitFixture(t *testing.T, directory string, args ...string) {
 	t.Helper()
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	// #nosec G204 -- test helper invokes the fixed git executable with fixture-only arguments.
 	command := exec.Command("git", append([]string{"-C", directory}, args...)...)
 	if output, err := command.CombinedOutput(); err != nil {
