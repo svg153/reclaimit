@@ -11,7 +11,7 @@ import (
 )
 
 const SelectionManifestSchemaVersion = 1
-const CleanupPlanSchemaVersion = 2
+const CleanupPlanSchemaVersion = 3
 
 var marshalSelectionManifest = json.MarshalIndent
 
@@ -37,6 +37,7 @@ type ManifestCandidate struct {
 	ModifiedAt        time.Time `json:"modified_at"`
 	IsDir             bool      `json:"is_dir"`
 	PolicyFingerprint string    `json:"policy_fingerprint,omitempty"`
+	PolicyVersion     int       `json:"policy_version,omitempty"`
 }
 
 type SelectionMismatch struct {
@@ -51,6 +52,8 @@ type SelectionMismatch struct {
 type CleanupPlan struct {
 	SchemaVersion      int                 `json:"schema_version"`
 	RuleCatalogVersion int                 `json:"rule_catalog_version"`
+	PolicyVersion      int                 `json:"policy_version"`
+	PolicyFingerprint  string              `json:"policy_fingerprint"`
 	Root               string              `json:"root"`
 	CreatedAt          time.Time           `json:"created_at"`
 	Action             string              `json:"action"`
@@ -95,6 +98,14 @@ func WriteCleanupPlan(path string, root string, candidates []Candidate) error {
 	if err != nil {
 		return err
 	}
+	return WriteCleanupPlanWithPolicy(path, root, candidates, plan.PolicyVersion, plan.PolicyFingerprint)
+}
+
+func WriteCleanupPlanWithPolicy(path, root string, candidates []Candidate, policyVersion int, policyFingerprint string) error {
+	plan, err := NewCleanupPlanWithPolicy(root, candidates, policyVersion, policyFingerprint)
+	if err != nil {
+		return err
+	}
 	data, err := marshalSelectionManifest(plan, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode cleanup plan: %w", err)
@@ -120,6 +131,9 @@ func ReadCleanupPlan(path string) (CleanupPlan, error) {
 	if plan.RuleCatalogVersion != RuleCatalogVersion {
 		return CleanupPlan{}, fmt.Errorf("unsupported cleanup plan rule catalog version %d", plan.RuleCatalogVersion)
 	}
+	if plan.PolicyVersion != PolicyVersion || plan.PolicyFingerprint == "" {
+		return CleanupPlan{}, fmt.Errorf("unsupported or missing cleanup plan policy version %d", plan.PolicyVersion)
+	}
 	if plan.Action != "delete" {
 		return CleanupPlan{}, fmt.Errorf("unsupported cleanup plan action %q", plan.Action)
 	}
@@ -130,6 +144,22 @@ func ReadCleanupPlan(path string) (CleanupPlan, error) {
 }
 
 func NewCleanupPlan(root string, candidates []Candidate) (CleanupPlan, error) {
+	policyFingerprint := PolicyFingerprint(ProfileBalanced)
+	if len(candidates) > 0 && candidates[0].policySnapshot != "" {
+		policyFingerprint = candidates[0].policySnapshot
+	}
+	return NewCleanupPlanWithPolicy(root, candidates, PolicyVersion, policyFingerprint)
+}
+
+func NewCleanupPlanWithPolicy(root string, candidates []Candidate, policyVersion int, policyFingerprint string) (CleanupPlan, error) {
+	if policyVersion != PolicyVersion || policyFingerprint == "" {
+		return CleanupPlan{}, fmt.Errorf("unsupported or missing cleanup plan policy version %d", policyVersion)
+	}
+	for _, candidate := range candidates {
+		if candidate.policyVersion != 0 && (candidate.policyVersion != policyVersion || candidate.policySnapshot != policyFingerprint) {
+			return CleanupPlan{}, errors.New("cleanup plan candidates use a different policy snapshot")
+		}
+	}
 	manifest, err := NewSelectionManifest(root, candidates, SelectionExclusions{})
 	if err != nil {
 		return CleanupPlan{}, err
@@ -137,6 +167,8 @@ func NewCleanupPlan(root string, candidates []Candidate) (CleanupPlan, error) {
 	return CleanupPlan{
 		SchemaVersion:      CleanupPlanSchemaVersion,
 		RuleCatalogVersion: RuleCatalogVersion,
+		PolicyVersion:      policyVersion,
+		PolicyFingerprint:  policyFingerprint,
 		Root:               manifest.Root,
 		CreatedAt:          manifest.CreatedAt,
 		Action:             "delete",
@@ -150,6 +182,14 @@ func ValidateCleanupPlan(plan CleanupPlan, root string, current []Candidate) ([]
 	}
 	if plan.RuleCatalogVersion != RuleCatalogVersion {
 		return nil, nil, fmt.Errorf("unsupported cleanup plan rule catalog version %d", plan.RuleCatalogVersion)
+	}
+	if plan.PolicyVersion != PolicyVersion || plan.PolicyFingerprint == "" {
+		return nil, nil, fmt.Errorf("unsupported or missing cleanup plan policy version %d", plan.PolicyVersion)
+	}
+	for _, candidate := range current {
+		if candidate.policySnapshot != "" && candidate.policySnapshot != plan.PolicyFingerprint {
+			return nil, nil, errors.New("cleanup plan policy fingerprint changed since scan")
+		}
 	}
 	if plan.Action != "delete" {
 		return nil, nil, fmt.Errorf("unsupported cleanup plan action %q", plan.Action)
@@ -177,6 +217,7 @@ func NewSelectionManifest(root string, candidates []Candidate, exclusions Select
 			ModifiedAt:        candidate.ModifiedAt,
 			IsDir:             candidate.IsDir,
 			PolicyFingerprint: candidate.policy,
+			PolicyVersion:     candidate.policyVersion,
 		})
 	}
 	return SelectionManifest{
@@ -224,7 +265,7 @@ func validateManifestCandidates(manifestRootValue string, expectedCandidates []M
 		}
 		if currentCandidate.IsDir != expected.IsDir || currentCandidate.Bytes != expected.Bytes ||
 			currentCandidate.CategoryKey != expected.CategoryKey || !currentCandidate.ModifiedAt.Equal(expected.ModifiedAt) ||
-			currentCandidate.policy != expected.PolicyFingerprint {
+			currentCandidate.policy != expected.PolicyFingerprint || currentCandidate.policyVersion != expected.PolicyVersion {
 			mismatches = append(mismatches, SelectionMismatch{Path: expected.Path, Status: "changed", Reason: "candidate identity, type, size, category, or modification time changed"})
 			continue
 		}

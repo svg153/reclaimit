@@ -226,7 +226,7 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		}
 	}
 	if cfg.PlanExport != "" && cfg.Command != "tui" {
-		if err := scanner.WriteCleanupPlan(cfg.PlanExport, report.Root, report.SelectedCandidates); err != nil {
+		if err := scanner.WriteCleanupPlanWithPolicy(cfg.PlanExport, report.Root, report.SelectedCandidates, report.PolicyVersion, report.PolicyFingerprint); err != nil {
 			return exitf(stderr, "error: %v\n", err)
 		}
 	}
@@ -244,7 +244,7 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			}
 		}
 		if cfg.PlanExport != "" {
-			if err := scanner.WriteCleanupPlan(cfg.PlanExport, report.Root, report.SelectedCandidates); err != nil {
+			if err := scanner.WriteCleanupPlanWithPolicy(cfg.PlanExport, report.Root, report.SelectedCandidates, report.PolicyVersion, report.PolicyFingerprint); err != nil {
 				return exitf(stderr, "error: %v\n", err)
 			}
 		}
@@ -273,10 +273,11 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		}
 
 		cleanResult, err := scanner.CleanWithContext(ctx, report.SelectedCandidates, scanner.CleanOptions{
-			DryRun:  cfg.DryRun,
-			Logger:  cfg.Logger,
-			Root:    report.Root,
-			Catalog: analyzeOpts.Catalog,
+			DryRun:      cfg.DryRun,
+			Logger:      cfg.Logger,
+			Root:        report.Root,
+			Catalog:     analyzeOpts.Catalog,
+			RiskProfile: cfg.RiskProfile,
 		})
 		if err != nil {
 			return exitf(stderr, "error: %v\n", err)

@@ -141,6 +141,8 @@ func AnalyzeWithContext(ctx context.Context, command string, opts AnalyzeOptions
 		Command:            command,
 		Root:               opts.Root,
 		RuleCatalogVersion: RuleCatalogVersion,
+		PolicyVersion:      PolicyVersion,
+		PolicyFingerprint:  PolicyFingerprint(legacyProfile(opts.RiskProfile)),
 	}
 	filesystemBytes, freeBytes, availableBytes := filesystem.FilesystemUsage(opts.Root)
 	report.FilesystemBytes = filesystemBytes
@@ -488,10 +490,11 @@ func (sc *scanContext) groupFor(path string) string {
 func (sc *scanContext) addCandidate(candidate Candidate) {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
-	if isCustomRuleID(candidate.CategoryKey) {
-		if rule, ok := ruleByID(sc.opts.Catalog, candidate.CategoryKey); ok {
-			candidate.policy = ruleFingerprint(rule)
-		}
+	profile := legacyProfile(sc.opts.RiskProfile)
+	candidate.policyVersion = PolicyVersion
+	candidate.policySnapshot = PolicyFingerprint(profile)
+	if rule, ok := ruleByID(sc.opts.Catalog, candidate.CategoryKey); ok {
+		candidate.policy = fingerprintCandidatePolicy(profile, rule)
 	}
 	key := candidate.CategoryKey + ":" + candidate.Path
 	if _, exists := sc.candidateByKey[key]; exists {

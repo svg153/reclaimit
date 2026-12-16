@@ -25,18 +25,20 @@ type PathSize struct {
 }
 
 type Candidate struct {
-	Category    string
-	CategoryKey string
-	Path        string
-	Group       string
-	Bytes       int64
-	Description string
-	SafetyNote  string
-	RiskLevel   string
-	ModifiedAt  time.Time
-	IsDir       bool
-	root        string
-	policy      string
+	Category       string
+	CategoryKey    string
+	Path           string
+	Group          string
+	Bytes          int64
+	Description    string
+	SafetyNote     string
+	RiskLevel      string
+	ModifiedAt     time.Time
+	IsDir          bool
+	root           string
+	policy         string
+	policyVersion  int
+	policySnapshot string
 }
 
 type CategorySummary struct {
@@ -65,6 +67,8 @@ type InactiveProject struct {
 
 type Report struct {
 	Anonymous                 bool
+	PolicyVersion             int    `json:"policy_version"`
+	PolicyFingerprint         string `json:"policy_fingerprint"`
 	RuleCatalogVersion        int
 	Command                   string
 	Root                      string

@@ -1,5 +1,25 @@
 package scanner
 
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+)
+
+const PolicyVersion = 1
+
+func PolicyFingerprint(profile PolicyProfile) string {
+	value := fmt.Sprintf("reclaimit-policy-%d|%s|immutable-hard-deny-v1", PolicyVersion, profile)
+	digest := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(digest[:])
+}
+
+func fingerprintCandidatePolicy(profile PolicyProfile, rule Rule) string {
+	value := fmt.Sprintf("%s|rule:%s", PolicyFingerprint(profile), ruleFingerprint(rule))
+	digest := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(digest[:])
+}
+
 // Policy vocabularies keep independent safety, activity, and regeneration
 // evidence separate. Unknown is explicit so callers cannot treat zero values
 // as evidence of safety.
@@ -66,7 +86,7 @@ func EvaluatePolicy(input PolicyInput) PolicyDecision {
 		decision.Reasons = []string{"immutable hard-deny floor protects this resource"}
 		return decision
 	}
-	if !knownRisk(input.Risk) || !knownActivity(input.Activity) || !knownCost(input.Cost) || !knownProfile(input.Profile) {
+	if !knownRisk(input.Risk) || !knownProfile(input.Profile) {
 		decision.Reasons = []string{"unknown policy evidence requires review and keep"}
 		return decision
 	}
@@ -74,12 +94,12 @@ func EvaluatePolicy(input PolicyInput) PolicyDecision {
 		decision.Reasons = []string{"opt-in risk requires explicit selection"}
 		return decision
 	}
-	if !profileAllows(input.Risk, input.Profile) {
+	if !profileAllows(input.Risk, input.Profile) && !(input.Risk == PolicyRiskOptIn && input.ExplicitlySelected) {
 		decision.Reasons = []string{"risk profile excludes this resource"}
 		return decision
 	}
 	decision.Included = true
-	if input.Risk != PolicyRiskLow || input.Activity != ActivityActive || input.Cost != CostLow || input.Risk == PolicyRiskOptIn {
+	if !knownActivity(input.Activity) || !knownCost(input.Cost) || input.Risk != PolicyRiskLow || input.Activity != ActivityActive || input.Cost != CostLow || input.Risk == PolicyRiskOptIn {
 		decision.Reasons = []string{"resource remains report-only for review"}
 		return decision
 	}

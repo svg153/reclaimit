@@ -48,6 +48,21 @@ func TestCleanRejectsChangedCustomRulePolicy(t *testing.T) {
 	}
 }
 
+func TestCleanKeepsDataWhenPolicyFingerprintChanged(t *testing.T) {
+	root, _, path, catalog, candidates := customCleanCandidate(t)
+	candidates[0].policySnapshot = "stale-policy"
+	result, err := CleanWithOptions(candidates, CleanOptions{Root: root, Catalog: catalog})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.DeletedCandidates != 0 || result.SkippedCandidates != 1 {
+		t.Fatalf("stale policy was not rejected before cleanup: %+v", result)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("policy mismatch removed candidate data: %v", err)
+	}
+}
+
 func TestSelectionManifestRejectsChangedCustomRulePolicy(t *testing.T) {
 	root, _, _, catalog, candidates := customCleanCandidate(t)
 	manifest, err := NewSelectionManifest(root, candidates, SelectionExclusions{})
