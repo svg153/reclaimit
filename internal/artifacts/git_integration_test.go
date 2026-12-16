@@ -67,7 +67,7 @@ func TestClassifyRealGit(t *testing.T) {
 	}
 	runGit(t, bare, "init", "--bare", "-b", "main", bare)
 
-	// Clone with its commit pushed: merged-safe.
+	// Clone with its commit pushed: local refs show cached reachability only.
 	cloneMerged := newCommitRepo(t, filepath.Join(root, "clone-merged"), bare)
 
 	// Clone of the merged repo with a local unpushed commit: unpushed-keep.
@@ -90,7 +90,7 @@ func TestClassifyRealGit(t *testing.T) {
 	// Clone without any remote: unknown.
 	newCommitRepo(t, filepath.Join(root, "clone-noremote"), "")
 
-	// Detached worktree of the merged clone: merged-safe.
+	// Detached worktree of the pushed clone: cached reachability only.
 	runGit(t, cloneMerged, "worktree", "add", "--detach", filepath.Join(root, "wt-merged"), "HEAD")
 
 	// Detached worktree of the clone with unpushed work: unpushed-keep.
@@ -114,7 +114,7 @@ func TestClassifyRealGit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Nested clone inside a container directory: merged-safe.
+	// Nested clone inside a container directory: cached reachability only.
 	nested := filepath.Join(root, "containers", "nested", "clone")
 	if err := os.MkdirAll(filepath.Dir(nested), 0o755); err != nil {
 		t.Fatal(err)
@@ -126,33 +126,33 @@ func TestClassifyRealGit(t *testing.T) {
 		t.Fatalf("Classify returned error: %v", err)
 	}
 
-	got := make(map[string]string)
+	got := make(map[string]Entry)
 	for _, entry := range report.Entries {
 		rel, err := filepath.Rel(root, entry.Path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		got[filepath.ToSlash(rel)] = entry.Verdict
+		got[filepath.ToSlash(rel)] = entry
 	}
 
 	want := map[string]string{
-		"clone-merged":            VerdictMergedSafe,
+		"clone-merged":            VerdictCachedReachableReview,
 		"clone-unpushed":          VerdictUnpushedKeep,
 		"clone-nocommits":         VerdictUnknown,
 		"clone-noremote":          VerdictUnknown,
-		"wt-merged":               VerdictMergedSafe,
+		"wt-merged":               VerdictCachedReachableReview,
 		"wt-unpushed":             VerdictUnpushedKeep,
-		"pruned-worktree":         VerdictOrphanSafe,
-		"plain-leftover":          VerdictOrphanSafe,
-		"containers/nested/clone": VerdictMergedSafe,
+		"pruned-worktree":         VerdictOrphanReview,
+		"plain-leftover":          VerdictOrphanReview,
+		"containers/nested/clone": VerdictCachedReachableReview,
 		"containers":              "",
 		"containers/nested":       "",
 	}
 	for rel, verdict := range want {
-		gotVerdict, ok := got[rel]
+		gotEntry, ok := got[rel]
 		if verdict == "" {
 			if ok {
-				t.Errorf("%s should not be reported, got verdict %q", rel, gotVerdict)
+				t.Errorf("%s should not be reported, got verdict %q", rel, gotEntry.Verdict)
 			}
 			continue
 		}
@@ -160,14 +160,17 @@ func TestClassifyRealGit(t *testing.T) {
 			t.Errorf("missing entry for %s", rel)
 			continue
 		}
-		if gotVerdict != verdict {
-			t.Errorf("%s: verdict = %q, want %q", rel, gotVerdict, verdict)
+		if gotEntry.Verdict != verdict {
+			t.Errorf("%s: verdict = %q, want %q", rel, gotEntry.Verdict, verdict)
 		}
 	}
-	for rel := range got {
+	for rel, entry := range got {
 		if _, ok := want[rel]; !ok {
-			t.Errorf("unexpected entry %s with verdict %q", rel, got[rel])
+			t.Errorf("unexpected entry %s with verdict %q", rel, entry.Verdict)
 		}
+	}
+	if !strings.Contains(got["wt-merged"].Reason, "detached HEAD") {
+		t.Errorf("detached worktree reason is not explicit: %q", got["wt-merged"].Reason)
 	}
 }
 
@@ -207,9 +210,35 @@ func TestClassifyPushedWithLocalData(t *testing.T) {
 				runGit(t, repo, "add", scenario.path)
 			}
 			entry := classifyRepo(context.Background(), ExecGit, repo)
-			if entry.Verdict == VerdictMergedSafe || entry.Verdict == VerdictOrphanSafe {
+			if entry.Verdict == VerdictMergedSafe || entry.Verdict == VerdictCachedReachableReview || entry.Verdict == VerdictOrphanSafe || entry.Verdict == VerdictOrphanReview {
 				t.Errorf("local data received a safe verdict: %+v", entry)
 			}
 		})
+	}
+}
+
+func TestClassifyStaleRemoteTrackingRefIsReviewOnly(t *testing.T) {
+	requireGit(t)
+	root := t.TempDir()
+	bare := filepath.Join(t.TempDir(), "remote.git")
+	if err := os.MkdirAll(bare, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, bare, "init", "--bare", "-b", "main")
+	repo := newCommitRepo(t, filepath.Join(root, "clone"), bare)
+
+	// Remove the server branch while leaving refs/remotes/origin/main intact in
+	// the clone. Classification must describe this as cached evidence only.
+	runGit(t, bare, "branch", "-D", "main")
+	entry := classifyRepo(context.Background(), ExecGit, repo)
+	if entry.Verdict != "cached-reachable-review" {
+		t.Fatalf("stale local remote-tracking ref received verdict %q, want cached-reachable-review: %+v", entry.Verdict, entry)
+	}
+	if !strings.Contains(entry.Reason, "cached") || strings.Contains(entry.Reason, "verified") {
+		t.Errorf("stale local ref reason should explicitly identify cached evidence, got %q", entry.Reason)
+	}
+	verified := classifyRepoWithOptions(context.Background(), ExecGit, repo, true)
+	if verified.Verdict != VerdictUnpushedKeep || !strings.Contains(verified.Reason, "not reachable from an advertised remote branch") {
+		t.Errorf("explicit check of deleted remote branch = %+v, want unpushed-keep", verified)
 	}
 }

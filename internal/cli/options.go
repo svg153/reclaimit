@@ -58,6 +58,7 @@ type Options struct {
 	DryRun            bool
 	Quiet             bool
 	Anonymous         bool
+	VerifyRemote      bool
 	LogLevel          string
 	Logger            *slog.Logger
 }
@@ -167,6 +168,7 @@ func ParseConfig(args []string) (Options, error) {
 	fs.BoolVar(&cfg.DryRun, "dry-run", false, "preview cleanup without deleting files")
 	fs.BoolVar(&cfg.Quiet, "quiet", false, "suppress non-essential output (sets log level to error)")
 	fs.BoolVar(&cfg.Anonymous, "anonymous", false, "redact root, path, and group values in generated reports")
+	fs.BoolVar(&cfg.VerifyRemote, "verify-remote", false, "explicitly query configured remotes during classify (uses network; never updates refs)")
 
 	includeCategories := stringList{}
 	excludeCategories := stringList{}

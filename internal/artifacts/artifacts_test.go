@@ -63,8 +63,9 @@ func newGitFileRepo(t *testing.T, root, name, pointerContent string) string {
 
 func mergedSafeResponses() map[string]string {
 	return map[string]string{
-		"remote":         "origin\n",
-		"rev-parse HEAD": testSHA + "\n",
+		"remote":                      "origin\n",
+		"rev-parse HEAD":              testSHA + "\n",
+		"rev-parse --abbrev-ref HEAD": "main\n",
 		"log --branches --not --remotes --format=%H": "\n",
 		"branch -r --contains " + testSHA:            "  origin/HEAD -> origin/main\n  origin/main\n",
 		"--no-optional-locks status --porcelain=v1 -z --untracked-files=all --ignored=matching --ignore-submodules=none": "",
@@ -89,12 +90,12 @@ func TestClassify(t *testing.T) {
 			},
 			git: &fakeGit{responses: mergedSafeResponses()},
 			want: map[string]string{
-				"clone": VerdictMergedSafe,
+				"clone": VerdictCachedReachableReview,
 			},
 			wantReason: map[string]string{
-				"clone": "origin/main",
+				"clone": "cached remote-tracking ref",
 			},
-			wantSummary: map[string]int{VerdictMergedSafe: 1},
+			wantSummary: map[string]int{VerdictCachedReachableReview: 1},
 		},
 		{
 			name: "unpushed commits keep",
@@ -102,8 +103,9 @@ func TestClassify(t *testing.T) {
 				newRepo(t, root, "clone")
 			},
 			git: &fakeGit{responses: map[string]string{
-				"remote":         "origin\n",
-				"rev-parse HEAD": testSHA + "\n",
+				"remote":                      "origin\n",
+				"rev-parse HEAD":              testSHA + "\n",
+				"rev-parse --abbrev-ref HEAD": "main\n",
 				"log --branches --not --remotes --format=%H": "ffffffffffffffffffffffffffffffffffffffff\n",
 			}},
 			want: map[string]string{
@@ -119,8 +121,9 @@ func TestClassify(t *testing.T) {
 				newRepo(t, root, "clone")
 			},
 			git: &fakeGit{responses: map[string]string{
-				"remote":         "origin\n",
-				"rev-parse HEAD": testSHA + "\n",
+				"remote":                      "origin\n",
+				"rev-parse HEAD":              testSHA + "\n",
+				"rev-parse --abbrev-ref HEAD": "main\n",
 				"log --branches --not --remotes --format=%H": "\n",
 				"branch -r --contains " + testSHA:            "",
 			}},
@@ -128,7 +131,7 @@ func TestClassify(t *testing.T) {
 				"clone": VerdictUnpushedKeep,
 			},
 			wantReason: map[string]string{
-				"clone": "contained in no remote branch",
+				"clone": "contained in no cached remote-tracking branch",
 			},
 		},
 		{
@@ -209,7 +212,7 @@ func TestClassify(t *testing.T) {
 			},
 		},
 		{
-			name: "plain directory without git metadata is orphan safe",
+			name: "plain directory without git metadata is review only",
 			setup: func(t *testing.T, root string) {
 				dir := filepath.Join(root, "leftover")
 				if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -220,29 +223,29 @@ func TestClassify(t *testing.T) {
 				}
 			},
 			git:         &fakeGit{responses: map[string]string{}},
-			want:        map[string]string{"leftover": VerdictOrphanSafe},
+			want:        map[string]string{"leftover": "orphan-review"},
 			wantNoGit:   true,
-			wantSummary: map[string]int{VerdictOrphanSafe: 1},
+			wantSummary: map[string]int{"orphan-review": 1},
 		},
 		{
-			name: "dangling worktree pointer is orphan safe",
+			name: "dangling worktree pointer is review only",
 			setup: func(t *testing.T, root string) {
 				newGitFileRepo(t, root, "pruned", "gitdir: "+filepath.Join(root, "gone", "worktrees", "x"))
 			},
 			git:       &fakeGit{responses: map[string]string{}},
-			want:      map[string]string{"pruned": VerdictOrphanSafe},
+			want:      map[string]string{"pruned": "orphan-review"},
 			wantNoGit: true,
 			wantReason: map[string]string{
 				"pruned": "no longer exists",
 			},
 		},
 		{
-			name: "malformed git pointer file is orphan safe",
+			name: "malformed git pointer file is review only",
 			setup: func(t *testing.T, root string) {
 				newGitFileRepo(t, root, "broken", "this is not a pointer")
 			},
 			git:       &fakeGit{responses: map[string]string{}},
-			want:      map[string]string{"broken": VerdictOrphanSafe},
+			want:      map[string]string{"broken": "orphan-review"},
 			wantNoGit: true,
 			wantReason: map[string]string{
 				"broken": "malformed .git pointer file",
@@ -256,7 +259,7 @@ func TestClassify(t *testing.T) {
 			},
 			git: &fakeGit{responses: mergedSafeResponses()},
 			want: map[string]string{
-				"wt": VerdictMergedSafe,
+				"wt": VerdictCachedReachableReview,
 			},
 		},
 		{
@@ -269,7 +272,7 @@ func TestClassify(t *testing.T) {
 			},
 			git: &fakeGit{responses: mergedSafeResponses()},
 			want: map[string]string{
-				"wt": VerdictMergedSafe,
+				"wt": VerdictCachedReachableReview,
 			},
 		},
 		{
@@ -282,18 +285,18 @@ func TestClassify(t *testing.T) {
 			},
 			git: &fakeGit{responses: mergedSafeResponses()},
 			want: map[string]string{
-				filepath.Join("containers", "clone"): VerdictMergedSafe,
+				filepath.Join("containers", "clone"): VerdictCachedReachableReview,
 			},
 		},
 		{
-			name: "empty container with no artifacts is orphan safe",
+			name: "empty container with no artifacts is review only",
 			setup: func(t *testing.T, root string) {
 				if err := os.MkdirAll(filepath.Join(root, "empty-container"), 0o755); err != nil {
 					t.Fatal(err)
 				}
 			},
 			git:       &fakeGit{responses: map[string]string{}},
-			want:      map[string]string{"empty-container": VerdictOrphanSafe},
+			want:      map[string]string{"empty-container": "orphan-review"},
 			wantNoGit: true,
 		},
 	}
@@ -356,6 +359,62 @@ func TestClassify(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestClassifyRemoteVerification(t *testing.T) {
+	makeRepo := func(t *testing.T) string {
+		root := t.TempDir()
+		return newRepo(t, root, "clone")
+	}
+	t.Run("explicit remote confirms reachability", func(t *testing.T) {
+		root := t.TempDir()
+		newRepo(t, root, "clone")
+		git := &fakeGit{responses: map[string]string{
+			"remote":                      "origin\n",
+			"rev-parse HEAD":              testSHA,
+			"rev-parse --abbrev-ref HEAD": "main",
+			"log --branches --not --remotes --format=%H": "",
+			"branch -r --contains " + testSHA:            "origin/main\n",
+			"ls-remote --heads -- origin":                testSHA + "\trefs/heads/main\n",
+			"merge-base -- " + testSHA + " " + testSHA:   testSHA,
+			"--no-optional-locks status --porcelain=v1 -z --untracked-files=all --ignored=matching --ignore-submodules=none": "",
+			"ls-files -v --stage -z": "",
+		}}
+		report, err := Classify(context.Background(), Options{Root: root, VerifyRemote: true, Git: git.run})
+		if err != nil {
+			t.Fatalf("Classify with explicit remote verification: %v", err)
+		}
+		if len(report.Entries) != 1 {
+			t.Fatalf("Classify returned %d entries, want 1", len(report.Entries))
+		}
+		entry := report.Entries[0]
+		if entry.Verdict != VerdictMergedSafe || !strings.Contains(entry.Reason, "explicitly verified") {
+			t.Fatalf("explicit verification result = %+v", entry)
+		}
+		for _, call := range git.calls {
+			if strings.HasPrefix(call, "fetch ") || call == "fetch" {
+				t.Fatalf("remote verification mutated refs by fetching: %v", git.calls)
+			}
+		}
+	})
+	t.Run("offline or auth failure is unknown and redacted", func(t *testing.T) {
+		git := &fakeGit{responses: map[string]string{
+			"remote":                      "origin\n",
+			"rev-parse HEAD":              testSHA,
+			"rev-parse --abbrev-ref HEAD": "main",
+			"log --branches --not --remotes --format=%H": "",
+			"branch -r --contains " + testSHA:            "origin/main\n",
+		}, errs: map[string]error{
+			"ls-remote --heads -- origin": errors.New("failed https://user:secret@example.test/private.git"),
+		}}
+		entry := classifyRepoWithOptions(context.Background(), git.run, makeRepo(t), true)
+		if entry.Verdict != VerdictUnknown || !strings.Contains(entry.Reason, "explicit remote verification failed") {
+			t.Fatalf("remote failure result = %+v", entry)
+		}
+		if strings.Contains(entry.Reason, "secret") || strings.Contains(entry.Reason, "example.test") {
+			t.Fatalf("remote transport details leaked into reason: %q", entry.Reason)
+		}
+	})
 }
 
 func TestClassifyErrors(t *testing.T) {

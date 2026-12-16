@@ -41,10 +41,11 @@ safe leftovers from directories holding the only copy of work. This command is
 read-only: it never deletes, moves, or modifies anything.
 
 Each candidate receives one verdict:
-  merged-safe   HEAD is contained in a remote branch; work is recoverable remotely
+  merged-safe   HEAD was explicitly verified in a remote branch; local worktree is clean
   unpushed-keep local commits exist on no remote; this is the only copy of the work
-  orphan-safe   no valid git metadata; leftover of a pruned worktree or deleted clone
-  unknown       state cannot be verified (git failing or no remote); report only
+  cached-reachable-review HEAD is reachable from a local remote-tracking ref only
+  orphan-review no valid git metadata; data provenance is unknown and requires review
+  unknown       state cannot be verified; report only
 
 Flags:
   -root PATH
@@ -53,6 +54,8 @@ Flags:
       output format (markdown is not supported)
   -workers N
       maximum concurrent classifications (default 8)
+  -verify-remote
+      explicitly query configured remotes to check current branch reachability; uses network but never updates refs
   -out FILE
       write the report to a file instead of stdout
 `

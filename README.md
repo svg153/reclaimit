@@ -197,17 +197,20 @@ deletes, moves, or modifies anything.
 
 | Verdict | Meaning |
 | --- | --- |
-| `merged-safe` | HEAD is contained in a remote-tracking branch and local checks found no protected data |
-| `unpushed-keep` | local commits exist on no remote; this is the only copy of the work |
-| `orphan-safe` | no valid git metadata; leftover of a pruned worktree or deleted clone |
-| `unknown` | state cannot be verified (git failing or no remote); report only |
+| `merged-safe` | `--verify-remote` confirmed HEAD is reachable from an advertised remote branch and local checks found no protected data |
+| `cached-reachable-review` | HEAD is reachable from a local remote-tracking ref; the remote was not checked, so the ref may be stale |
+| `unpushed-keep` | local commits exist on no verified remote branch, or HEAD has no reachable advertised remote branch |
+| `orphan-review` | no valid git metadata; remaining data may be user work and its provenance is unknown |
+| `unknown` | state cannot be verified (for example Git or remote verification failed); report only |
 
-Classification checks each clone or linked worktree independently, including detached HEADs and worktrees that share repository metadata. Staged, unstaged, untracked, and ignored data prevent a safe verdict. Submodules and index entries that can hide local changes are also protected. Git errors or malformed evidence yield `unknown`. JSON fields and verdict values are unchanged. Classification reads local remote-tracking refs and worktree state without fetching or stashing.
+Classification checks each clone or linked worktree independently, including detached HEADs and worktrees that share repository metadata. Staged, unstaged, untracked, and ignored data prevent a safe verdict. Submodules and index entries that can hide local changes are also protected. Git errors or malformed evidence yield `unknown`. By default classification makes no network requests and reads local remote-tracking refs as cached evidence only. `--verify-remote` explicitly queries configured remotes with `git ls-remote` and checks commit ancestry locally; it does not fetch or update refs. A remote/authentication failure yields `unknown`, and transport error details are omitted from the report to avoid exposing credential-bearing URLs.
 
-Classification is fail-closed: anything that cannot be proven safe
-(`unpushed-keep`, `unknown`) is never reported as safe to delete. Accepts
+Migration: older versions emitted `merged-safe` from cached remote-tracking refs and `orphan-safe` when `.git` metadata was absent. Those verdicts did not prove current remote reachability or that remaining files were disposable. New classifications emit `cached-reachable-review` and `orphan-review` for those cases. The legacy `orphan-safe` Go constant remains for source compatibility but is never emitted. Consumers of JSON reports should treat the new verdicts as review-only and must not infer deletion safety from historical verdict values.
+
+Classification is fail-closed: cached reachability, missing metadata, and anything
+that cannot be verified are review-only and never reported as safe to delete. Accepts
 `--format plain|json` (markdown is not supported), `--workers N`, and
-`--out FILE`.
+`--out FILE`. Remote verification is opt-in with `--verify-remote`.
 
 Run `reclaimit help analyze`, `reclaimit help classify`, `reclaimit help tui`, `reclaimit help clean`, or `reclaimit help doctor` for the complete help text.
 

@@ -1061,8 +1061,8 @@ func TestRun_ClassifyOrphanOnly(t *testing.T) {
 		t.Fatalf("expected exit 0, got %d (stderr: %s)", code, stderr.String())
 	}
 	out := stdout.String()
-	if !strings.Contains(out, "leftover") || !strings.Contains(out, "orphan-safe") {
-		t.Errorf("expected orphan-safe verdict for leftover dir, got:\n%s", out)
+	if !strings.Contains(out, "leftover") || !strings.Contains(out, "orphan-review") {
+		t.Errorf("expected orphan-review verdict for leftover dir, got:\n%s", out)
 	}
 }
 

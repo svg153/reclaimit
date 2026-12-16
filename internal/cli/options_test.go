@@ -527,6 +527,13 @@ func TestParseConfigClassifyCommand(t *testing.T) {
 	if cfg.Command != "classify" || cfg.Format != "json" || cfg.Workers != 4 || cfg.OutFile != "report.json" {
 		t.Fatalf("unexpected classify config: %+v", cfg)
 	}
+	if cfg.VerifyRemote {
+		t.Fatal("remote verification must be opt-in")
+	}
+	verified, err := ParseConfig([]string{"classify", "--verify-remote"})
+	if err != nil || !verified.VerifyRemote {
+		t.Fatalf("explicit remote verification config = %+v, %v", verified, err)
+	}
 	help, err := ParseConfig([]string{"classify", "--help"})
 	if err != nil || help.Command != "help" || help.HelpTopic != "classify" {
 		t.Fatalf("unexpected classify help config: %+v, %v", help, err)

@@ -69,8 +69,9 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			return exitf(stderr, "error: classify does not support --format markdown; use plain or json\n")
 		}
 		classifyReport, err := artifacts.Classify(ctx, artifacts.Options{
-			Root:    cfg.Root,
-			Workers: cfg.Workers,
+			Root:         cfg.Root,
+			Workers:      cfg.Workers,
+			VerifyRemote: cfg.VerifyRemote,
 		})
 		if err != nil {
 			return exitf(stderr, "error: %v\n", err)
