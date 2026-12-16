@@ -3,6 +3,7 @@ package scanner
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -63,4 +64,64 @@ func TestProjectOverridesCannotRelaxOptInOrHardDeny(t *testing.T) {
 			t.Fatalf("override %s bypassed opt-in selection: %+v", override, decision)
 		}
 	}
+}
+
+func TestLoadProjectPolicyRejectsDecodeTrailingAndRootErrors(t *testing.T) {
+	root := t.TempDir()
+	for name, content := range map[string]string{
+		"invalid JSON":  `{`,
+		"unknown field": `{"version":1,"unknown":true,"projects":[]}`,
+		"trailing JSON": `{"version":1,"projects":[]} {}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "policy.json")
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := LoadProjectPolicy(path, root); err == nil {
+				t.Fatal("invalid policy document was accepted")
+			}
+		})
+	}
+	if _, err := LoadProjectPolicy(filepath.Join(root, "missing.json"), root); err == nil || !strings.Contains(err.Error(), "read project policy") {
+		t.Fatalf("missing policy read error = %v", err)
+	}
+	if _, err := LoadProjectPolicy(writeProjectPolicyFixture(t, `{"version":1,"projects":[]}`), filepath.Join(root, "missing-root")); err == nil || !strings.Contains(err.Error(), "resolve scan root") {
+		t.Fatalf("missing root resolution error = %v", err)
+	}
+}
+
+func TestLoadProjectPolicyRejectsUnrecognizedAndEscapingProjects(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "plain"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := writeProjectPolicyFixture(t, `{"version":1,"projects":[{"path":"plain","mode":"keep"}]}`)
+	if _, err := LoadProjectPolicy(path, root); err == nil || !strings.Contains(err.Error(), "not a recognized project") {
+		t.Fatalf("unrecognized project error = %v", err)
+	}
+	outside := t.TempDir()
+	if err := os.Mkdir(filepath.Join(outside, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "linked-project")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlink creation unavailable: %v", err)
+	}
+	path = writeProjectPolicyFixture(t, `{"version":1,"projects":[{"path":"linked-project","mode":"review"}]}`)
+	if _, err := LoadProjectPolicy(path, root); err == nil || !strings.Contains(err.Error(), "outside the root") {
+		t.Fatalf("out-of-root project symlink error = %v", err)
+	}
+	if _, ok := (ProjectPolicy{}).OverrideFor(filepath.Join(root, "missing")); ok {
+		t.Fatal("unresolvable project path matched an override")
+	}
+}
+
+func writeProjectPolicyFixture(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
