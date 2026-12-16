@@ -28,6 +28,8 @@ var runDockerProvider = func(ctx context.Context) providers.Result {
 	return (providers.Docker{}).Inventory(ctx)
 }
 
+var readCleanupPlanBytes = os.ReadFile
+
 func Run(args []string, stdout, stderr io.Writer) int {
 	return RunContext(context.Background(), args, stdout, stderr)
 }
@@ -298,7 +300,7 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		}
 		planID := ""
 		if cfg.PlanImport != "" {
-			planBytes, err := os.ReadFile(cfg.PlanImport)
+			planBytes, err := readCleanupPlanBytes(cfg.PlanImport)
 			if err != nil {
 				if cfg.Anonymous {
 					return exitf(stderr, "error: unable to identify anonymous cleanup plan\n")
