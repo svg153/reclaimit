@@ -55,8 +55,8 @@ func TestRunHistoryListAndShowPrivacy(t *testing.T) {
 	}
 	operation.Status = history.StatusInterrupted
 	operation.Items = []history.Item{{
-		ID:   "item-1",
-		Path: filepath.Join(root, "cache"),
+		ID:             "item-1",
+		Path:           filepath.Join(root, "cache"),
 		QuarantinePath: filepath.Join(root, ".reclaimit-quarantine", "candidate"),
 		Status:         history.StatusQuarantined,
 		Bytes:          42,
