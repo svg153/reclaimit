@@ -35,9 +35,9 @@ type sarifDriver struct {
 }
 
 type sarifRule struct {
-	ID                   string                  `json:"id"`
-	Name                 string                  `json:"name"`
-	ShortDescription     sarifMessage             `json:"shortDescription"`
+	ID                   string                 `json:"id"`
+	Name                 string                 `json:"name"`
+	ShortDescription     sarifMessage           `json:"shortDescription"`
 	DefaultConfiguration sarifRuleConfiguration `json:"defaultConfiguration"`
 }
 
