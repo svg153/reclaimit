@@ -20,6 +20,8 @@ func RenderReport(report scanner.Report, format string) (string, error) {
 		return renderMarkdown(report), nil
 	case "json":
 		return renderJSON(report), nil
+	case "sarif":
+		return renderSARIF(report)
 	default:
 		return "", fmt.Errorf("unsupported format %q", format)
 	}

@@ -93,13 +93,17 @@ Flags:
 `
 	}
 
+	formatHelp := "plain|markdown|json"
+	if topic == "analyze" {
+		formatHelp += "|sarif"
+	}
 	return `Usage:
   reclaimit ` + topic + ` [flags]
 
 Flags:
   -root PATH
       path to scan
-  -format plain|markdown|json
+  -format ` + formatHelp + `
       output format
   -group-mode repo|depth
       group candidates by repository or path depth
