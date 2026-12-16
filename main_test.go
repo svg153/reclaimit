@@ -11,10 +11,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"time"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/svg153/reclaimit/internal/cli"
+	"github.com/svg153/reclaimit/internal/history"
 	"github.com/svg153/reclaimit/internal/providers"
 	"github.com/svg153/reclaimit/internal/scanner"
 	"github.com/svg153/reclaimit/internal/tui"
@@ -32,6 +35,64 @@ func mustMkdirRootTest(t *testing.T, path string) {
 				t.Fatalf("write project manifest %s: %v", manifest, err)
 			}
 		}
+	}
+}
+
+func TestRunHistoryListAndShowPrivacy(t *testing.T) {
+	configRoot := t.TempDir()
+	if runtime.GOOS == "windows" {
+		t.Setenv("AppData", configRoot)
+	} else {
+		t.Setenv("XDG_CONFIG_HOME", configRoot)
+	}
+	historyDirectory, err := history.DefaultDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(t.TempDir(), "private-project")
+	operation, err := history.NewOperation(root, "plan-1", "cli", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	operation.Status = history.StatusInterrupted
+	operation.Items = []history.Item{{
+		ID: "item-1", Path: filepath.Join(root, "cache"),
+		QuarantinePath: filepath.Join(root, ".reclaimit-quarantine", "candidate"),
+		Status: history.StatusQuarantined, Bytes: 42, Measured: true, Error: "private diagnostic",
+	}}
+	if err := (history.Store{Directory: historyDirectory}).Save(operation); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"history", "list", "--format", "json"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("history list returned %d: %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), operation.ID) || strings.Contains(stdout.String(), root) {
+		t.Fatalf("history list is missing its ID or leaked a path: %s", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run([]string{"history", "show", "--id", operation.ID, "--format", "json", "--anonymous"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("anonymous history show returned %d: %s", code, stderr.String())
+	}
+	for _, private := range []string{root, "private diagnostic", ".reclaimit-quarantine"} {
+		if strings.Contains(stdout.String(), private) {
+			t.Fatalf("anonymous history show leaked %q: %s", private, stdout.String())
+		}
+	}
+	if !strings.Contains(stdout.String(), operation.ID) || !strings.Contains(stdout.String(), history.StatusInterrupted) {
+		t.Fatalf("anonymous history show omitted safe operation fields: %s", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run([]string{"history", "show", "--id", operation.ID, "--format", "json"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("history show returned %d: %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), operation.Items[0].QuarantinePath) {
+		t.Fatalf("local history show omitted the recoverable quarantine: %s", stdout.String())
 	}
 }
 
