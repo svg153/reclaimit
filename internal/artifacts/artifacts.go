@@ -68,7 +68,8 @@ type Report struct {
 
 // Options configure a classification run. Git defaults to the real git
 // binary; tests inject a simulated runner. Workers bounds concurrent
-// classification of direct children of Root.
+// classification of direct children of Root. MaxEntries limits all discovered
+// entries and size-walk work; zero preserves the legacy unlimited behavior.
 type Options struct {
 	Root         string
 	Workers      int
@@ -229,10 +230,6 @@ func danglingReason(path string) string {
 		return fmt.Sprintf("worktree git metadata no longer exists at %s", target)
 	}
 	return "unreadable or malformed .git pointer file"
-}
-
-func orphanEntry(path, reason string) Entry {
-	return orphanEntryWithBudget(path, reason, newEntryBudget(defaultMaxEntries))
 }
 
 func orphanEntryWithBudget(path, reason string, budget *entryBudget) Entry {
