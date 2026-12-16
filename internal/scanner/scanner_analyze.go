@@ -20,13 +20,15 @@ import (
 
 const defaultWorkers = 8
 
+// ErrTraversalBudgetExceeded is returned when MaxEntries prevents a complete scan.
 var ErrTraversalBudgetExceeded = errors.New("traversal entry budget exceeded")
 
+// TraversalBudgetError reports bounded work completed before the scan was stopped.
 type TraversalBudgetError struct {
-	Limit             int64
-	EntriesRead       int64
-	EntriesQueued     int64
-	EntriesInspected  int64
+	Limit            int64
+	EntriesRead      int64
+	EntriesQueued    int64
+	EntriesInspected int64
 }
 
 func (e *TraversalBudgetError) Error() string {

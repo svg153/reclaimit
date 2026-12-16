@@ -283,7 +283,6 @@ func BenchmarkAnalyzeManyFiles(b *testing.B) {
 	}
 }
 
-
 func TestAnalyzeReturnsNoPartialReportWhenEntryBudgetExceeded(t *testing.T) {
 	root := t.TempDir()
 	for i := 0; i < 5; i++ {
@@ -300,7 +299,7 @@ func TestAnalyzeReturnsNoPartialReportWhenEntryBudgetExceeded(t *testing.T) {
 	}
 
 	limit := int64(12)
-	options := scannerTestOptions(root, 1)
+	options := scannerTestOptions(root, 4)
 	options.MaxEntries = limit
 	report, err := AnalyzeWithOptions("analyze", options, nil)
 	if !errors.Is(err, ErrTraversalBudgetExceeded) {
@@ -319,5 +318,29 @@ func TestAnalyzeReturnsNoPartialReportWhenEntryBudgetExceeded(t *testing.T) {
 	}
 	if !reflect.DeepEqual(report, Report{}) {
 		t.Fatalf("budget error returned partial report: %+v", report)
+	}
+}
+
+func TestAnalyzeMaxEntriesAllowsExactBudget(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "only-file"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	options := scannerTestOptions(root, 1)
+	options.MaxEntries = 1
+	report, err := AnalyzeWithOptions("analyze", options, nil)
+	if err != nil {
+		t.Fatalf("exact-budget scan failed: %v", err)
+	}
+	if report.EntriesScanned != 1 {
+		t.Fatalf("entries scanned = %d, want 1", report.EntriesScanned)
+	}
+}
+
+func TestAnalyzeRejectsNegativeMaxEntries(t *testing.T) {
+	options := scannerTestOptions(t.TempDir(), 1)
+	options.MaxEntries = -1
+	if _, err := AnalyzeWithOptions("analyze", options, nil); err == nil {
+		t.Fatal("negative MaxEntries unexpectedly succeeded")
 	}
 }
