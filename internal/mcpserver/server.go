@@ -62,7 +62,8 @@ func NewServer(root string) (*mcp.Server, error) {
 		Name:        "overview",
 		Description: "Return a bounded, read-only summary for the configured root.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ overviewInput) (*mcp.CallToolResult, overviewOutput, error) {
-		return nil, scanOverview(ctx, canonical)
+		output, err := scanOverview(ctx, canonical)
+		return nil, output, err
 	})
 	return server, nil
 }
