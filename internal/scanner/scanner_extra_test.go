@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -349,5 +350,57 @@ func TestAnalyzeGenericArtifactNamesRequireProjectEvidence(t *testing.T) {
 				t.Fatalf("candidate found = %v, want %v", found, tc.wantFound)
 			}
 		})
+	}
+}
+
+func TestAnalyzeExcludesTrackedAndIgnoredGenericDirectories(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+	for _, tc := range []struct {
+		name     string
+		artifact string
+		marker   string
+		tracked  bool
+	}{
+		{name: "tracked source in target", artifact: "target", marker: "Cargo.toml", tracked: true},
+		{name: "ignored build output", artifact: "build", marker: "package.json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			runGitFixture(t, root, "init", "-q")
+			markerContents := "{}"
+			if tc.marker == "Cargo.toml" {
+				markerContents = "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n"
+			}
+			mustWriteFile(t, filepath.Join(root, tc.marker), markerContents)
+			artifact := filepath.Join(root, tc.artifact)
+			mustMkdir(t, artifact)
+			if tc.tracked {
+				mustWriteFile(t, filepath.Join(artifact, "source.rs"), "fn main() {}")
+				runGitFixture(t, root, "add", filepath.Join(tc.artifact, "source.rs"))
+			} else {
+				mustWriteFile(t, filepath.Join(root, ".gitignore"), "build/\n")
+				mustWriteFile(t, filepath.Join(artifact, "output.js"), "generated")
+			}
+			report, err := AnalyzeWithOptions("analyze", analyzeConfig(root), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, candidate := range report.Candidates {
+				if candidate.Path == artifact {
+					t.Fatalf("unsafe generic directory became a candidate: %+v", candidate)
+				}
+			}
+		})
+	}
+}
+
+func runGitFixture(t *testing.T, directory string, args ...string) {
+	t.Helper()
+	// #nosec G204 -- test helper invokes the fixed git executable with fixture-only arguments.
+	command := exec.Command("git", append([]string{"-C", directory}, args...)...)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("git %v failed: %v\n%s", args, err, output)
 	}
 }

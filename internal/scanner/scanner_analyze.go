@@ -285,7 +285,7 @@ func (sc *scanContext) scanTree(ctx context.Context, parent string, entries []os
 
 	finalizeDirectory := func(state *directoryState) {
 		if state.dirIsCandidate && (!state.task.inCandidateDir || len(state.dirCategory.DirectoryPaths) > 0) &&
-			hasCategoryEvidence(state.task.path, state.dirCategory.Key, sc.opts.Root) &&
+			hasCategoryEvidence(ctx, state.task.path, state.dirCategory.Key, sc.opts.Root) &&
 			IncludeCandidate(state.dirCategory, sc.includeSet, sc.excludeSet, sc.opts.RiskProfile) && state.summary.bytes >= sc.opts.MinCandidateSize {
 			sc.addCandidate(Candidate{
 				Category:    state.dirCategory.Display,

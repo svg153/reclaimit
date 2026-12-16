@@ -74,3 +74,5 @@ Before merging a category change:
 - document regeneration cost and exclusions;
 - keep every production source file above 90% coverage;
 - do not add telemetry or treat size as evidence.
+
+For broad generated directory names, a recognized project manifest is necessary but does not override repository evidence. If Git tracks files below a proposed artifact directory, or the directory is excluded by Git ignore rules, analysis omits it. If Git metadata is present but its state cannot be verified, analysis fails closed and omits the candidate.

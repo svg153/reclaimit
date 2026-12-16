@@ -4,6 +4,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -212,6 +213,13 @@ func mustMkdir(t *testing.T, path string) {
 	t.Helper()
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		t.Fatalf("mkdir %s: %v", path, err)
+	}
+	if filepath.Base(path) == ".git" {
+		// #nosec G204 -- test helper invokes the fixed git executable to initialize fixtures.
+		cmd := exec.Command("git", "-C", filepath.Dir(path), "init", "-q")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("initialize Git fixture: %v\n%s", err, output)
+		}
 	}
 }
 
