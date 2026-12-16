@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -48,6 +49,7 @@ func TestStorePersistsVersionedInterruptedQuarantine(t *testing.T) {
 		t.Fatalf("List = %#v, %v; want persisted interrupted operation", listed, err)
 	}
 }
+
 func TestStoreCreatesPrivateFilesAndDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state", "reclaimit")
 	store := Store{Directory: dir}
@@ -57,12 +59,12 @@ func TestStoreCreatesPrivateFilesAndDirectory(t *testing.T) {
 	}
 	if info, err := os.Stat(dir); err != nil {
 		t.Fatalf("stat history directory: %v", err)
-	} else if info.Mode().Perm()&0o077 != 0 {
+	} else if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
 		t.Fatalf("history directory permissions = %o, want owner-only", info.Mode().Perm())
 	}
-	if info, err := os.Stat(filepath.Join(dir, operation.ID+".json")); err != nil {
+	if info, err := os.Stat(filepath.Join(dir, recordName(operation.ID, 1))); err != nil {
 		t.Fatalf("stat journal file: %v", err)
-	} else if info.Mode().Perm()&0o077 != 0 {
+	} else if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
 		t.Fatalf("journal file permissions = %o, want owner-only", info.Mode().Perm())
 	}
 }
