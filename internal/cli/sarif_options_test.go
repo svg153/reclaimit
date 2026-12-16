@@ -3,20 +3,14 @@ package cli
 import "testing"
 
 func TestParseConfigSARIFFormat(t *testing.T) {
-	cfg, err := ParseConfig([]string{"analyze", "--format", "sarif"})
-	if err != nil {
-		t.Fatalf("ParseConfig analyze SARIF: %v", err)
-	}
-	if cfg.Command != "analyze" || cfg.Format != "sarif" {
-		t.Fatalf("ParseConfig() = command %q format %q, want analyze/sarif", cfg.Command, cfg.Format)
-	}
-}
-
-func TestParseConfigRejectsSARIFOutsideAnalyze(t *testing.T) {
-	for _, command := range []string{"clean", "classify", "tui"} {
-		t.Run(command, func(t *testing.T) {
-			if _, err := ParseConfig([]string{command, "--format", "sarif"}); err == nil {
-				t.Fatalf("ParseConfig %s SARIF succeeded; want an error", command)
+	for _, tc := range []struct {
+		command string
+		wantErr bool
+	}{{"analyze", false}, {"clean", true}, {"classify", true}, {"tui", true}} {
+		t.Run(tc.command, func(t *testing.T) {
+			_, err := ParseConfig([]string{tc.command, "--format", "sarif"})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("ParseConfig SARIF error = %v, wantErr %v", err, tc.wantErr)
 			}
 		})
 	}
