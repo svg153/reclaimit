@@ -148,9 +148,13 @@ func NewServer(root string) (*mcp.Server, error) {
 				continue
 			}
 			output := inspectOutput{
-				Path: relative, Category: candidate.Category, CategoryKey: candidate.CategoryKey,
-				Bytes: candidate.Bytes, Description: candidate.Description,
-				SafetyNote: candidate.SafetyNote, RiskLevel: candidate.RiskLevel,
+				Path:        relative,
+				Category:    candidate.Category,
+				CategoryKey: candidate.CategoryKey,
+				Bytes:       candidate.Bytes,
+				Description: candidate.Description,
+				SafetyNote:  candidate.SafetyNote,
+				RiskLevel:   candidate.RiskLevel,
 			}
 			if err := checkResponseSize(output); err != nil {
 				return nil, inspectOutput{}, err
@@ -171,10 +175,14 @@ func NewServer(root string) (*mcp.Server, error) {
 			return nil, explainOutput{}, errors.New("path explanation failed")
 		}
 		output := explainOutput{
-			Path: relative, RuleID: explanation.RuleID, Display: explanation.Display,
-			RiskLevel: explanation.RiskLevel, Matched: explanation.Matched,
+			Path:              relative,
+			RuleID:            explanation.RuleID,
+			Display:           explanation.Display,
+			RiskLevel:         explanation.RiskLevel,
+			Matched:           explanation.Matched,
 			EvidenceSatisfied: explanation.EvidenceSatisfied,
-			Outcome: explanation.Outcome, Reason: explanation.Reason,
+			Outcome:           explanation.Outcome,
+			Reason:            explanation.Reason,
 		}
 		if err := checkResponseSize(output); err != nil {
 			return nil, explainOutput{}, err
