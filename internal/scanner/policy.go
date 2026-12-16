@@ -94,7 +94,7 @@ func EvaluatePolicy(input PolicyInput) PolicyDecision {
 		decision.Reasons = []string{"opt-in risk requires explicit selection"}
 		return decision
 	}
-	if !profileAllows(input.Risk, input.Profile) && !(input.Risk == PolicyRiskOptIn && input.ExplicitlySelected) {
+	if !profileAllows(input.Risk, input.Profile) && (input.Risk != PolicyRiskOptIn || !input.ExplicitlySelected) {
 		decision.Reasons = []string{"risk profile excludes this resource"}
 		return decision
 	}
