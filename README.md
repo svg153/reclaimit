@@ -88,7 +88,32 @@ Generate a local SARIF 2.1.0 report with read-only `analyze`:
 reclaimit analyze --root . --format sarif --out reclaimit.sarif
 ```
 
-Only selected findings with representable paths under the scan root are included. URIs are relative; `--anonymous` omits locations. Findings are developer disk-hygiene notes, not security-vulnerability claims. ReclaimIt writes locally and never uploads. For optional GitHub uploads, grant `security-events: write` only to the workflow job that uploads the report.
+Only selected findings with representable paths under the scan root are included. URIs are relative; `--anonymous` omits locations. Findings are developer disk-hygiene notes, not security-vulnerability claims. ReclaimIt writes locally and never uploads.
+
+This optional workflow uploads the report. Uploading is separate from ReclaimIt; the upload job alone gets `security-events: write`.
+
+```yaml
+name: ReclaimIt hygiene report
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  sarif:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version: "1.26.5"
+      - run: go run ./cmd/reclaimit analyze --root "$GITHUB_WORKSPACE" --format sarif --out reclaimit.sarif
+      - uses: github/codeql-action/upload-sarif@cdf488f595d80d6e07e03d4674febd5ab45fa938 # v4.37.9
+        with:
+          sarif_file: reclaimit.sarif
+```
 
 ## Supported cleanup categories
 
