@@ -690,7 +690,6 @@ func TestCleanHistoryTracksDeletedAndSkippedCandidates(t *testing.T) {
 		}
 	}
 }
-
 func TestCleanHistoryWriteFailuresPreserveCandidateData(t *testing.T) {
 	for _, stage := range []string{"prepared", "quarantined", "deleted"} {
 		t.Run(stage, func(t *testing.T) {
