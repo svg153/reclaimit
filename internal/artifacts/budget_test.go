@@ -1,0 +1,23 @@
+package artifacts
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestClassifyRefusesOversizedTreeWithoutPartialReport(t *testing.T) {
+	root := t.TempDir()
+	repo := newRepo(t, root, "repo")
+	for i := 0; i < 20_050; i++ {
+		name := filepath.Join(repo, fmt.Sprintf("file-%05d", i))
+		if err := os.WriteFile(name, []byte("x"), 0o600); err != nil { t.Fatal(err) }
+	}
+	report, err := Classify(context.Background(), Options{Root: root})
+	if err == nil { t.Fatal("Classify accepted a tree beyond its finite traversal budget") }
+	if len(report.Entries) != 0 || len(report.Summaries) != 0 {
+		t.Fatalf("budget refusal returned partial report: %+v", report)
+	}
+}
