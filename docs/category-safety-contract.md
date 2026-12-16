@@ -33,11 +33,12 @@ additive to Git tracking and ignored-path checks.
 
 Existing category IDs and their supported fixtures remain stable during
 migration. Catalog version is included in JSON reports and reviewable cleanup
-plans. Cleanup plan schema version 2 records the catalog version; version 1
-plans are rejected and must be regenerated from a fresh scan. Selection
-manifests retain their own schema and are revalidated against the current scan
-before use. Regeneration guidance is descriptive metadata and is never run by
-reclaimit.
+plans. Cleanup plan schema version 3 records the catalog and policy versions
+plus the policy fingerprint; earlier plans are rejected and must be regenerated
+from a fresh scan. Reports record the policy version and fingerprint. Selection
+manifests retain their own schema and include per-candidate policy identity;
+they are revalidated against the current scan before use. Regeneration guidance
+is descriptive metadata and is never run by reclaimit.
 
 Built-in catalog version 2 records the R04 ecosystem-policy additions and R05
 agent-path rules. Cleanup plans carrying catalog version 1 are rejected; scan

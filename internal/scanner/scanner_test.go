@@ -51,6 +51,25 @@ func TestAnalyzeFindsCandidatesAndGroupsByRepo(t *testing.T) {
 	}
 }
 
+func TestAnalyzeReportIncludesPolicyIdentity(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	mustMkdir(t, filepath.Join(project, ".git"))
+	mustWriteFile(t, filepath.Join(project, "package.json"), "{}")
+	mustMkdir(t, filepath.Join(project, "node_modules", "pkg"))
+	mustWriteFile(t, filepath.Join(project, "node_modules", "pkg", "index.js"), "x")
+	report, err := AnalyzeWithOptions("analyze", AnalyzeOptions{Root: root, MinCandidateSize: 1, RiskProfile: "balanced"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.PolicyVersion != PolicyVersion || report.PolicyFingerprint != PolicyFingerprint(ProfileBalanced) {
+		t.Fatalf("report policy identity = %d/%q", report.PolicyVersion, report.PolicyFingerprint)
+	}
+	if len(report.Candidates) != 1 || report.Candidates[0].policy == "" {
+		t.Fatalf("candidate omitted policy fingerprint: %+v", report.Candidates)
+	}
+}
+
 func TestAnalyzeFindsNarrowEcosystemArtifacts(t *testing.T) {
 	root := t.TempDir()
 	fixtures := []struct {

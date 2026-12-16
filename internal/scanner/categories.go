@@ -32,13 +32,7 @@ func categoriesFromCatalog(catalog RuleCatalog) []Category {
 }
 
 func IncludeRiskProfile(category Category, profile string) bool {
-	if category.RiskLevel == RiskOptIn {
-		return false
-	}
-	if profile == "" || profile == "balanced" || profile == "expanded" {
-		return true
-	}
-	return profile != "conservative" || category.RiskLevel == RiskLow
+	return EvaluatePolicy(PolicyInput{Risk: policyRisk(category.RiskLevel), Activity: ActivityUnknown, Cost: CostUnknown, Profile: legacyProfile(profile)}).Included
 }
 
 // IncludeCandidate combines the category include/exclude filters with the risk
@@ -48,11 +42,29 @@ func IncludeCandidate(category Category, includeSet, excludeSet map[string]struc
 	if !IncludeCategory(category.Key, includeSet, excludeSet) {
 		return false
 	}
-	if category.RiskLevel == RiskOptIn {
-		_, explicit := includeSet[category.Key]
-		return explicit
+	_, explicit := includeSet[category.Key]
+	decision := EvaluatePolicy(PolicyInput{Risk: policyRisk(category.RiskLevel), Activity: ActivityUnknown, Cost: CostUnknown, Profile: legacyProfile(profile), ExplicitlySelected: explicit})
+	return decision.Included
+}
+
+func policyRisk(value string) PolicyRisk {
+	switch value {
+	case RiskLow:
+		return PolicyRiskLow
+	case RiskReview:
+		return PolicyRiskReview
+	case RiskOptIn:
+		return PolicyRiskOptIn
+	default:
+		return PolicyRiskUnknown
 	}
-	return IncludeRiskProfile(category, profile)
+}
+
+func legacyProfile(value string) PolicyProfile {
+	if value == "" {
+		return ProfileBalanced
+	}
+	return PolicyProfile(value)
 }
 
 func validateRiskProfile(profile string) error {
