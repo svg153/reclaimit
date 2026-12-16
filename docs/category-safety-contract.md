@@ -42,6 +42,10 @@ reclaimit.
 
 Risk is a product-safety decision, not a size threshold. The CLI must never infer safety from bytes alone.
 
+### Local rule packs, explanations, and privacy
+
+Rule packs are loaded only when selected with `--rules-file`; `rules list` shows the effective catalog, and `rules explain PATH` reports matching and evidence decisions. Both commands inspect only local filesystem and Git state and never fetch rules or execute guidance. With `--anonymous`, paths and custom rule identifiers, matchers, evidence, and descriptive metadata are redacted before plain or JSON output is serialized. Errors from pack loading, explanation, and output writing use generic messages without local paths. `rules validate --anonymous` fails closed.
+
 ## Current migration rule
 
 Existing category keys are part of the report and CLI contract. New evidence checks must not silently reinterpret an existing key. When behavior changes, document the migration and add fixtures for both:

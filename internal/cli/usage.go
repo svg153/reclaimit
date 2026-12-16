@@ -35,12 +35,12 @@ candidate changes.
 	}
 	if topic == "rules-validate" || topic == "rules" || topic == "rules-list" || topic == "rules-explain" {
 		return `Usage:
-  reclaimit rules list [--rules-file PACK.json] [--format plain|json]
-  reclaimit rules explain PATH [--root DIR] [--rules-file PACK.json] [--format plain|json]
+  reclaimit rules list [--rules-file PACK.json] [--format plain|json] [--anonymous]
+  reclaimit rules explain PATH [--root DIR] [--rules-file PACK.json] [--format plain|json] [--anonymous]
   reclaimit rules validate --rules-file PACK.json
 
 Lists rules and explains path matches/exclusions using project, Git, and safety evidence. Packs require explicit --rules-file and
-load without network access or hooks.
+load without network access or hooks. Anonymous output hides paths and custom rule metadata; validation rejects --anonymous.
 `
 	}
 	if topic == "classify" {

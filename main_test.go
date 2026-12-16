@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -138,8 +139,10 @@ func TestRunRulesListJSONAndPlain(t *testing.T) {
 	if Run([]string{"rules", "list", "--rules-file", packPath + ".missing"}, &stdout, &stderr) == 0 || !strings.Contains(stderr.String(), packPath) {
 		t.Fatalf("invalid pack error omitted source path: %q", stderr.String())
 	}
-	if Run([]string{"rules", "list", "--rules-file", packPath, "--anonymous"}, &stdout, &stderr) == 0 || !strings.Contains(stderr.String(), "--anonymous") {
-		t.Fatalf("rules list must reject anonymous output until redaction is implemented: %q", stderr.String())
+	stdout.Reset()
+	runRulesOK(t, []string{"rules", "list", "--rules-file", packPath, "--anonymous", "--format", "json"}, &stdout, &stderr)
+	if strings.Contains(stdout.String(), "custom-generated") {
+		t.Fatalf("anonymous list leaked custom rule ID: %s", stdout.String())
 	}
 }
 
@@ -171,6 +174,96 @@ func TestRunRulesExplainJSONAndPlainOutcomes(t *testing.T) {
 				t.Fatal(stdout.String())
 			}
 		}
+	}
+}
+
+func TestRunRulesAnonymousJSONRedactsMetadataAndErrors(t *testing.T) {
+	root, target, packPath := cleanRulePackFixture(t)
+	var stdout, stderr bytes.Buffer
+	listArgs := []string{"rules", "list", "--rules-file", packPath, "--format", "json", "--anonymous"}
+	if Run(listArgs, &stdout, &stderr) != 0 {
+		t.Fatalf("anonymous list failed: %s", stderr.String())
+	}
+	for _, secret := range []string{"custom-generated", "Generated data", "generated-data", "Inspect before removal"} {
+		if strings.Contains(stdout.String(), secret) {
+			t.Fatalf("anonymous list leaked %q: %s", secret, stdout.String())
+		}
+	}
+	var listing scanner.RuleListReport
+	if err := json.Unmarshal(stdout.Bytes(), &listing); err != nil {
+		t.Fatal(err)
+	}
+	customRedacted := false
+	for _, rule := range listing.Rules {
+		if rule.ID == "<redacted>" {
+			customRedacted = true
+			if rule.RiskLevel != "<redacted>" || rule.Display != "" || rule.Description != "" || rule.SafetyNote != "" || rule.Cost != "" || rule.Regeneration != "" || rule.Provenance != "" || !reflect.DeepEqual(rule.Match, scanner.RuleMatch{}) || !reflect.DeepEqual(rule.Evidence, scanner.RuleEvidence{}) {
+				t.Fatalf("custom rule metadata survived redaction: %+v", rule)
+			}
+		}
+	}
+	if !customRedacted {
+		t.Fatal("custom rule missing from anonymous list")
+	}
+	stdout.Reset()
+	runRulesOK(t, []string{"rules", "list", "--rules-file", packPath, "--anonymous"}, &stdout, &stderr)
+	for _, secret := range []string{"custom-generated", "Generated data", "generated-data", "Inspect before removal"} {
+		if strings.Contains(stdout.String(), secret) {
+			t.Fatalf("anonymous plain list leaked %q: %s", secret, stdout.String())
+		}
+	}
+	stdout.Reset()
+	if Run([]string{"rules", "explain", target, "--root", root, "--rules-file", packPath, "--format", "json", "--anonymous"}, &stdout, &stderr) != 0 {
+		t.Fatalf("anonymous explain failed: %s", stderr.String())
+	}
+	for _, secret := range []string{root, target, "custom-generated", "Generated data", "go.mod", "generated-data"} {
+		if strings.Contains(stdout.String(), secret) {
+			t.Fatalf("anonymous explanation leaked %q: %s", secret, stdout.String())
+		}
+	}
+	if strings.Contains(stdout.String(), "parent_any") {
+		t.Fatalf("anonymous explanation lacks redaction or retained evidence: %s", stdout.String())
+	}
+	var explanation scanner.RuleExplanation
+	if err := json.Unmarshal(stdout.Bytes(), &explanation); err != nil || explanation.Path != "<redacted>" || explanation.RuleID != "<redacted>" || explanation.Display != "<redacted>" || explanation.RiskLevel != "<redacted>" || !reflect.DeepEqual(explanation.Evidence, scanner.RuleEvidence{}) {
+		t.Fatalf("custom explanation metadata survived redaction: %+v, %v", explanation, err)
+	}
+	stdout.Reset()
+	if Run([]string{"rules", "explain", target, "--root", root, "--rules-file", packPath, "--anonymous"}, &stdout, &stderr) != 0 {
+		t.Fatalf("anonymous plain explain failed: %s", stderr.String())
+	}
+	for _, secret := range []string{root, target, "custom-generated", "Generated data", "go.mod", "generated-data"} {
+		if strings.Contains(stdout.String(), secret) {
+			t.Fatalf("anonymous plain explanation leaked %q: %s", secret, stdout.String())
+		}
+	}
+	badPack := packPath + ".missing"
+	if Run([]string{"rules", "list", "--rules-file", badPack, "--anonymous"}, &stdout, &stderr) == 0 || strings.Contains(stderr.String(), badPack) || !strings.Contains(stderr.String(), "unable to produce anonymous") {
+		t.Fatalf("anonymous list error exposed pack path: %q", stderr.String())
+	}
+	invalidPack := packPath + ".invalid"
+	if err := os.WriteFile(invalidPack, []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if Run([]string{"rules", "list", "--rules-file", invalidPack, "--anonymous"}, &stdout, &stderr) == 0 || strings.Contains(stderr.String(), invalidPack) {
+		t.Fatalf("anonymous invalid-pack error exposed path: %q", stderr.String())
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if RunContext(ctx, []string{"rules", "explain", target, "--root", root, "--anonymous"}, &stdout, &stderr) == 0 || strings.Contains(stderr.String(), root) || strings.Contains(stderr.String(), target) || !strings.Contains(stderr.String(), "unable to produce anonymous") {
+		t.Fatalf("anonymous explain error exposed path: %q", stderr.String())
+	}
+	if Run([]string{"rules", "validate", "--rules-file", badPack, "--anonymous"}, &stdout, &stderr) == 0 || strings.Contains(stderr.String(), badPack) {
+		t.Fatalf("anonymous validation error exposed pack path: %q", stderr.String())
+	}
+	if err := os.Mkdir(filepath.Join(root, "outdir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if Run([]string{"rules", "list", "--anonymous", "--out", filepath.Join(root, "outdir")}, &stdout, &stderr) == 0 || strings.Contains(stderr.String(), root) {
+		t.Fatalf("anonymous output failure exposed path: %q", stderr.String())
+	}
+	if Run([]string{"rules", "list", "--anonymous"}, pathErrorWriter{}, &stderr) == 0 || !strings.Contains(stderr.String(), "unable to write anonymous") || strings.Contains(stderr.String(), "private/sentinel") {
+		t.Fatalf("anonymous writer error was not generic: %q", stderr.String())
 	}
 }
 
@@ -1074,6 +1167,12 @@ func TestRun_AnalyzeWithYesFlag(t *testing.T) {
 }
 
 type failingWriter struct{}
+
+type pathErrorWriter struct{}
+
+func (pathErrorWriter) Write([]byte) (int, error) {
+	return 0, errors.New("/private/sentinel/report.json")
+}
 
 func (failingWriter) Write([]byte) (int, error) {
 	return 0, errors.New("write failed")
