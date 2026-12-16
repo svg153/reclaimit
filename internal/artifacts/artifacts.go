@@ -103,7 +103,9 @@ func Classify(ctx context.Context, opts Options) (Report, error) {
 	}
 	entries, err := budget.readDir(opts.Root)
 	if err != nil {
-		if errors.Is(err, ErrTraversalBudgetExceeded) { return Report{}, err }
+		if errors.Is(err, ErrTraversalBudgetExceeded) {
+			return Report{}, err
+		}
 		return Report{}, fmt.Errorf("reading classify root: %w", err)
 	}
 
