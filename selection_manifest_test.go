@@ -96,6 +96,9 @@ func TestCleanupPlanCLIRequiresReviewAndFailsClosed(t *testing.T) {
 	if !strings.Contains(stdout.String(), "[CLEAN]") {
 		t.Fatalf("plan apply did not report cleanup: %s", stdout.String())
 	}
+	if !strings.Contains(stdout.String(), "[HISTORY] Operation ") {
+		t.Fatalf("plan apply did not report its local history record: %s", stdout.String())
+	}
 	if _, err := os.Stat(candidate); err != nil {
 		t.Fatalf("plan apply removed candidate without verified inactive activity: %v", err)
 	}

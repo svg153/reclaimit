@@ -10,8 +10,22 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/svg153/reclaimit/internal/history"
 	"github.com/svg153/reclaimit/internal/process"
 )
+
+func TestHistoryItemIndexFindsExactPathAndReportsMissing(t *testing.T) {
+	items := []history.Item{
+		{ID: "first", Path: "/workspace/first"},
+		{ID: "second", Path: "/workspace/second"},
+	}
+	if got := historyItemIndex(items, "/workspace/second"); got != 1 {
+		t.Fatalf("historyItemIndex() = %d, want 1", got)
+	}
+	if got := historyItemIndex(items, "/workspace/missing"); got != -1 {
+		t.Fatalf("historyItemIndex() for missing path = %d, want -1", got)
+	}
+}
 
 func inactiveCleanOptions(options CleanOptions) CleanOptions {
 	if options.ProcessAdapter == nil {
@@ -596,6 +610,77 @@ func TestCleanReportsRecoverableDeleteFailure(t *testing.T) {
 	}
 	if _, err := os.Stat(issue.QuarantinePath); err != nil {
 		t.Fatalf("failed deletion should remain recoverable: %v", err)
+	}
+}
+
+func TestCleanJournalMakesInterruptedQuarantineDiscoverableAfterRestart(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "candidate.bin")
+	if err := os.WriteFile(target, []byte("recoverable data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	journalDir := filepath.Join(t.TempDir(), "history")
+	operations := defaultCleanOperations
+	operations.removeAll = func(string) error { return errors.New("simulated interrupted deletion") }
+	result, err := cleanWithOperations([]Candidate{{root: root, Path: target, Bytes: int64(len("recoverable data"))}}, inactiveCleanOptions(CleanOptions{
+		Root: root, HistoryDirectory: journalDir, PlanID: "plan-42",
+	}), operations)
+	if err != nil {
+		t.Fatalf("cleanWithOperations: %v", err)
+	}
+	if result.OperationID == "" || len(result.Issues) != 1 || result.Issues[0].QuarantinePath == "" {
+		t.Fatalf("interrupted cleanup did not report operation and quarantine: %+v", result)
+	}
+	store := history.Store{Directory: journalDir}
+	operation, err := store.Load(result.OperationID)
+	if err != nil {
+		t.Fatalf("reload history after process restart: %v", err)
+	}
+	if operation.PlanID != "plan-42" || len(operation.Items) != 1 || operation.Items[0].QuarantinePath != result.Issues[0].QuarantinePath || operation.Items[0].Status != "failed" {
+		t.Fatalf("persisted operation does not identify retained quarantine: %+v", operation)
+	}
+	if _, err := os.Stat(operation.Items[0].QuarantinePath); err != nil {
+		t.Fatalf("quarantine was not retained: %v", err)
+	}
+}
+
+func TestCleanHistoryTracksDeletedAndSkippedCandidates(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		root, _, path, catalog, candidates := customCleanCandidate(t)
+		if missing {
+			if err := os.RemoveAll(path); err != nil { t.Fatal(err) }
+		}
+		directory := filepath.Join(t.TempDir(), "history")
+		result, err := CleanWithOptions(candidates, inactiveCleanOptions(CleanOptions{Root: root, Catalog: catalog, HistoryDirectory: directory}))
+		if err != nil { t.Fatal(err) }
+		operation, err := (history.Store{Directory: directory}).Load(result.OperationID)
+		if err != nil { t.Fatal(err) }
+		wantItem, wantOperation := history.StatusDeleted, history.StatusComplete
+		if missing { wantItem, wantOperation = history.StatusSkipped, history.StatusFailed }
+		if operation.Status != wantOperation || len(operation.Items) != 1 || operation.Items[0].Status != wantItem {
+			t.Fatalf("cleanup history mismatch: %+v", operation)
+		}
+	}
+}
+
+func TestCleanHistoryFailureStopsBeforeQuarantine(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "candidate.bin")
+	if err := os.WriteFile(target, []byte("keep me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	blockedHistory := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(blockedHistory, []byte("block"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := CleanWithOptions([]Candidate{{root: root, Path: target, Bytes: 7}}, inactiveCleanOptions(CleanOptions{
+		Root: root, HistoryDirectory: blockedHistory,
+	}))
+	if err == nil {
+		t.Fatal("clean proceeded without writable cleanup history")
+	}
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("history failure mutated candidate: %v", err)
 	}
 }
 

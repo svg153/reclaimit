@@ -1231,6 +1231,20 @@ func TestRun_CleanDryRun(t *testing.T) {
 	}
 }
 
+type historyIdentifierFailWriter struct{}
+func (historyIdentifierFailWriter) Write(value []byte) (int, error) {
+	if bytes.Contains(value, []byte("[HISTORY] Operation")) { return 0, errors.New("history identifier write failed") }
+	return len(value), nil
+}
+
+func TestRunCleanReportsHistoryIdentifierWriteFailure(t *testing.T) {
+	var stderr bytes.Buffer
+	code := Run([]string{"clean", "--root", t.TempDir(), "--yes"}, historyIdentifierFailWriter{}, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "writing cleanup history identifier") {
+		t.Fatalf("history writer failure = (%d, %q)", code, stderr.String())
+	}
+}
+
 func TestRun_CleanWithoutYesOrDryRun(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := Run([]string{"clean", "--root", t.TempDir()}, &stdout, &stderr)
