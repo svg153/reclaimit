@@ -3,6 +3,7 @@ package scanner
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,7 +19,7 @@ func TestCleanRemovesCandidates(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 
-	deleted, err := Clean([]Candidate{{Path: target, Bytes: 1, IsDir: true}})
+	deleted, err := Clean([]Candidate{{root: root, Path: target, Bytes: 1, IsDir: true}})
 	if err != nil {
 		t.Fatalf("Clean returned error: %v", err)
 	}
@@ -47,7 +48,7 @@ func TestCleanSkipsChangedCandidateAndContinues(t *testing.T) {
 	result, err := CleanWithOptions([]Candidate{
 		{Path: changed, Bytes: 3},
 		{Path: unchanged, Bytes: 1},
-	}, CleanOptions{})
+	}, CleanOptions{Root: root})
 	if err != nil {
 		t.Fatalf("CleanWithOptions returned error: %v", err)
 	}
@@ -79,7 +80,7 @@ func TestCleanCollapsesNestedCandidates(t *testing.T) {
 	result, err := CleanWithOptions([]Candidate{
 		{Path: parent, Bytes: 1, IsDir: true},
 		{Path: child, Bytes: 1, IsDir: true},
-	}, CleanOptions{})
+	}, CleanOptions{Root: root})
 	if err != nil {
 		t.Fatalf("CleanWithOptions returned error: %v", err)
 	}
@@ -98,7 +99,7 @@ func TestCleanDryRunDoesNotDeleteVerifiedCandidates(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := CleanWithOptions([]Candidate{{Path: target, Bytes: 1, IsDir: true}}, CleanOptions{DryRun: true})
+	result, err := CleanWithOptions([]Candidate{{root: root, Path: target, Bytes: 1, IsDir: true}}, CleanOptions{DryRun: true, Root: root})
 	if err != nil {
 		t.Fatalf("CleanWithOptions dry-run returned error: %v", err)
 	}
@@ -120,7 +121,7 @@ func TestCleanSkipsMissingAndTypeChangedCandidates(t *testing.T) {
 	result, err := CleanWithOptions([]Candidate{
 		{Path: filepath.Join(root, "missing"), Bytes: 1},
 		{Path: file, Bytes: 1, IsDir: true},
-	}, CleanOptions{})
+	}, CleanOptions{Root: root})
 	if err != nil {
 		t.Fatalf("CleanWithOptions returned error: %v", err)
 	}
@@ -151,7 +152,7 @@ func TestCleanQuarantinesReplacementInsteadOfDeletingIt(t *testing.T) {
 		return os.Rename(oldPath, quarantinePath)
 	}
 
-	result, err := cleanWithOperations([]Candidate{{Path: target, Bytes: 4}}, CleanOptions{}, operations)
+	result, err := cleanWithOperations([]Candidate{{root: root, Path: target, Bytes: 4}}, CleanOptions{Root: root}, operations)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +192,7 @@ func TestCleanPreservesCandidateChangedInsideQuarantine(t *testing.T) {
 		}
 		return os.WriteFile(filepath.Join(quarantinePath, "new.js"), []byte("changed"), 0o644)
 	}
-	result, err := cleanWithOperations([]Candidate{{Path: target, Bytes: 1, IsDir: true}}, CleanOptions{}, operations)
+	result, err := cleanWithOperations([]Candidate{{root: root, Path: target, Bytes: 1, IsDir: true}}, CleanOptions{Root: root}, operations)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +224,7 @@ func TestCleanReportsQuarantineFailureAndContinues(t *testing.T) {
 		}
 		return os.Rename(oldPath, quarantinePath)
 	}
-	result, err := cleanWithOperations([]Candidate{{Path: blocked, Bytes: 1}, {Path: deletable, Bytes: 1}}, CleanOptions{}, operations)
+	result, err := cleanWithOperations([]Candidate{{root: root, Path: blocked, Bytes: 1}, {root: root, Path: deletable, Bytes: 1}}, CleanOptions{Root: root}, operations)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +247,7 @@ func TestCleanReportsRecoverableDeleteFailure(t *testing.T) {
 	}
 	operations := defaultCleanOperations
 	operations.removeAll = func(string) error { return errors.New("delete denied") }
-	result, err := cleanWithOperations([]Candidate{{Path: target, Bytes: 1}}, CleanOptions{}, operations)
+	result, err := cleanWithOperations([]Candidate{{root: root, Path: target, Bytes: 1}}, CleanOptions{Root: root}, operations)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +270,7 @@ func TestCleanSkipsSymbolicLinks(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Skipf("symbolic links are unavailable: %v", err)
 	}
-	result, err := CleanWithOptions([]Candidate{{Path: link}}, CleanOptions{})
+	result, err := CleanWithOptions([]Candidate{{root: root, Path: link}}, CleanOptions{Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,6 +279,360 @@ func TestCleanSkipsSymbolicLinks(t *testing.T) {
 	}
 	if _, err := os.Lstat(link); err != nil {
 		t.Fatalf("symbolic link was removed: %v", err)
+	}
+	if _, _, issue := verifyCandidate(Candidate{Path: link}); issue == nil || !strings.Contains(issue.Reason, "symbolic links") {
+		t.Fatalf("direct candidate validation accepted a symlink: %#v", issue)
+	}
+}
+
+func TestCleanRejectsCandidateBehindSymlinkedParent(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "artifact.bin"), []byte("user data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkedParent := createDirectoryLinkFixture(t, root, outside)
+	candidatePath := filepath.Join(linkedParent, "artifact.bin")
+	info, err := os.Stat(candidatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := CleanWithOptions([]Candidate{{Path: candidatePath, Bytes: info.Size(), ModifiedAt: info.ModTime()}}, CleanOptions{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.DeletedCandidates != 0 {
+		t.Fatalf("candidate behind symlinked parent was deleted: %#v", result)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "artifact.bin")); err != nil {
+		t.Fatalf("outside fixture data was changed: %v", err)
+	}
+}
+
+func TestCleanRejectsCandidateOutsideScanRoot(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	candidatePath := filepath.Join(outside, "artifact.bin")
+	if err := os.WriteFile(candidatePath, []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(candidatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := CleanWithOptions([]Candidate{{Path: candidatePath, Bytes: info.Size()}}, CleanOptions{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.DeletedCandidates != 0 {
+		t.Fatalf("candidate outside scan root was deleted: %#v", result)
+	}
+	if _, err := os.Stat(candidatePath); err != nil {
+		t.Fatalf("outside fixture data was changed: %v", err)
+	}
+}
+
+func TestCleanRejectsChangedScanRootAndMissingParent(t *testing.T) {
+	scannedRoot := t.TempDir()
+	otherRoot := t.TempDir()
+	path := filepath.Join(scannedRoot, "artifact.bin")
+	if err := os.WriteFile(path, []byte("safe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := CleanWithOptions([]Candidate{{root: scannedRoot, Path: path, Bytes: 4}}, CleanOptions{Root: otherRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.DeletedCandidates != 0 {
+		t.Fatalf("candidate was accepted under a different scan root: %#v", result)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("candidate changed after root mismatch: %v", err)
+	}
+
+	missingParent := filepath.Join(scannedRoot, "missing", "artifact.bin")
+	result, err = CleanWithOptions([]Candidate{{Path: missingParent, Bytes: 1}}, CleanOptions{Root: scannedRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.FailedCandidates != 1 {
+		t.Fatalf("missing parent state did not fail closed: %#v", result)
+	}
+}
+
+func TestQuarantineSkipsChangedIdentityAndSize(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "candidate.bin")
+	other := filepath.Join(root, "other.bin")
+	for _, file := range []string{path, other} {
+		if err := os.WriteFile(file, []byte("same"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	info, err := os.Lstat(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleted, issue := quarantineAndDelete(verifiedCandidate{
+		candidate: Candidate{Path: path, Bytes: 4}, actualBytes: 4, info: info,
+	}, defaultCleanOperations)
+	if deleted || issue == nil || !strings.Contains(issue.Reason, "identity changed") {
+		t.Fatalf("changed identity outcome = (%v, %#v)", deleted, issue)
+	}
+	info, err = os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleted, issue = quarantineAndDelete(verifiedCandidate{
+		candidate: Candidate{Path: path, Bytes: 4}, actualBytes: 1, info: info,
+	}, defaultCleanOperations)
+	if deleted || issue == nil || !strings.Contains(issue.Reason, "contents changed") {
+		t.Fatalf("changed size outcome = (%v, %#v)", deleted, issue)
+	}
+}
+
+func TestQuarantineRejectsUnsafePathAndReportsVerificationFailures(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	path := filepath.Join(root, "candidate.bin")
+	if err := os.WriteFile(path, []byte("safe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := verifiedCandidate{candidate: Candidate{Path: path, Bytes: 4}, actualBytes: 4, info: info, root: root}
+	operations := defaultCleanOperations
+	operations.mkdirTemp = func(string, string) (string, error) { return outside, nil }
+	deleted, issue := quarantineAndDelete(item, operations)
+	if deleted || issue == nil || !strings.Contains(issue.Reason, "unsafe quarantine path") {
+		t.Fatalf("unsafe quarantine outcome = (%v, %#v)", deleted, issue)
+	}
+
+	operations = defaultCleanOperations
+	operations.lstat = func(path string) (os.FileInfo, error) {
+		if strings.Contains(filepath.Base(filepath.Dir(path)), ".reclaimit-quarantine-") {
+			return nil, errors.New("inspection denied")
+		}
+		return os.Lstat(path)
+	}
+	deleted, issue = quarantineAndDelete(item, operations)
+	if deleted || issue == nil || !strings.Contains(issue.Reason, "inspect quarantined candidate") || issue.QuarantinePath == "" {
+		t.Fatalf("quarantine inspection failure = (%v, %#v)", deleted, issue)
+	}
+}
+
+func TestQuarantineReportsPathStillPresentAfterRemoval(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "candidate.bin")
+	if err := os.WriteFile(path, []byte("safe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	operations := defaultCleanOperations
+	operations.removeAll = func(string) error { return nil }
+	deleted, issue := quarantineAndDelete(verifiedCandidate{
+		candidate: Candidate{Path: path, Bytes: 4}, actualBytes: 4, info: info,
+	}, operations)
+	if deleted || issue == nil || !strings.Contains(issue.Reason, "path still exists") {
+		t.Fatalf("existing quarantine after deletion outcome = (%v, %#v)", deleted, issue)
+	}
+}
+
+func TestPathUsageDoesNotFollowSymlinkChildren(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "user-data"), []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	candidate := filepath.Join(root, "candidate")
+	if err := os.Mkdir(candidate, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(candidate, "external")); err != nil {
+		t.Skipf("symlink creation is unavailable: %v", err)
+	}
+	info, err := os.Lstat(candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bytes, _, err := pathUsage(candidate, info)
+	if err != nil || bytes != 0 {
+		t.Fatalf("pathUsage followed a symlink: bytes=%d err=%v", bytes, err)
+	}
+}
+
+func TestCleanProtectsVersionControlMetadata(t *testing.T) {
+	for _, metadata := range []string{".git", ".hg", ".svn"} {
+		t.Run(metadata, func(t *testing.T) {
+			root := t.TempDir()
+			dataPath := filepath.Join(root, "repo", metadata, "objects", "pack.bin")
+			if err := os.MkdirAll(filepath.Dir(dataPath), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(dataPath, []byte("repository data"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Stat(dataPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := CleanWithOptions([]Candidate{{Path: dataPath, Bytes: info.Size()}}, CleanOptions{Root: root})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.DeletedCandidates != 0 {
+				t.Fatalf("protected version-control metadata was deleted: %#v", result)
+			}
+			if _, err := os.Stat(dataPath); err != nil {
+				t.Fatalf("version-control fixture data was changed: %v", err)
+			}
+		})
+	}
+}
+
+func TestCleanRevalidatesTrackedAndIgnoredGenericArtifacts(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+	for _, tc := range []struct {
+		name        string
+		artifact    string
+		category    string
+		marker      string
+		contentPath string
+		content     string
+		track       bool
+		ignore      bool
+	}{
+		{name: "tracked Rust source", artifact: "target", category: "rust-target", marker: "Cargo.toml", contentPath: "source.rs", content: "fn main() {}", track: true},
+		{name: "ignored JavaScript output", artifact: "build", category: "js-build", marker: "package.json", contentPath: "output.js", content: "generated", ignore: true},
+		{name: "tracked Python environment", artifact: ".venv", category: "python-venv", marker: "pyvenv.cfg", contentPath: "bin/python", content: "python", track: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			runGitFixture(t, root, "init", "-q")
+			markerContents := "{}"
+			if tc.marker == "Cargo.toml" {
+				markerContents = "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n"
+			}
+			if err := os.WriteFile(filepath.Join(root, tc.marker), []byte(markerContents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			artifact := filepath.Join(root, tc.artifact)
+			contentPath := filepath.Join(artifact, tc.contentPath)
+			if err := os.MkdirAll(filepath.Dir(contentPath), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(contentPath, []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.ignore {
+				if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte(tc.artifact+"/\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			candidate := Candidate{Path: artifact, CategoryKey: tc.category, Bytes: int64(len(tc.content)), IsDir: true}
+			if tc.track {
+				relative, err := filepath.Rel(root, contentPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				relative = filepath.ToSlash(relative)
+				runGitFixture(t, root, "add", relative)
+			}
+			result, err := CleanWithOptions([]Candidate{candidate}, CleanOptions{Root: root})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.DeletedCandidates != 0 {
+				t.Fatalf("tracked or ignored artifact was deleted: %#v", result)
+			}
+			if _, err := os.Stat(contentPath); err != nil {
+				t.Fatalf("tracked or ignored content was changed: %v", err)
+			}
+		})
+	}
+}
+
+func TestCleanRevalidatesIgnoreStateBeforeQuarantine(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+	root := t.TempDir()
+	runGitFixture(t, root, "init", "-q")
+	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	artifact := filepath.Join(root, "build")
+	file := filepath.Join(artifact, "bundle.js")
+	if err := os.Mkdir(artifact, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("generated"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	operations := defaultCleanOperations
+	operations.mkdirTemp = func(parent, pattern string) (string, error) {
+		path, err := os.MkdirTemp(parent, pattern)
+		if err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("build/\n"), 0o600); err != nil {
+			return "", err
+		}
+		return path, nil
+	}
+	result, err := cleanWithOperations([]Candidate{{Path: artifact, CategoryKey: "js-build", Bytes: 9, IsDir: true}}, CleanOptions{Root: root}, operations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.DeletedCandidates != 0 || result.SkippedCandidates != 1 {
+		t.Fatalf("changed ignore state was not rejected before quarantine: %#v", result)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatalf("artifact changed after ignore rule update: %v", err)
+	}
+}
+
+func TestCleanRevalidatesProjectMarkerBeforeQuarantine(t *testing.T) {
+	root := t.TempDir()
+	marker := filepath.Join(root, "Cargo.toml")
+	if err := os.WriteFile(marker, []byte("[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	artifact := filepath.Join(root, "target")
+	file := filepath.Join(artifact, "object.o")
+	if err := os.Mkdir(artifact, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("object"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	operations := defaultCleanOperations
+	operations.mkdirTemp = func(parent, pattern string) (string, error) {
+		path, err := os.MkdirTemp(parent, pattern)
+		if err != nil {
+			return "", err
+		}
+		if err := os.Remove(marker); err != nil {
+			return "", err
+		}
+		return path, nil
+	}
+	result, err := cleanWithOperations([]Candidate{{Path: artifact, CategoryKey: "rust-target", Bytes: 6, IsDir: true}}, CleanOptions{Root: root}, operations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.DeletedCandidates != 0 || result.SkippedCandidates != 1 {
+		t.Fatalf("changed project marker was not rejected before quarantine: %#v", result)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatalf("artifact changed after project marker removal: %v", err)
 	}
 }
 
@@ -298,7 +653,7 @@ func TestCleanReportsEmptyQuarantineCleanupWarning(t *testing.T) {
 	}
 	operations := defaultCleanOperations
 	operations.remove = func(string) error { return errors.New("directory busy") }
-	result, err := cleanWithOperations([]Candidate{{Path: target, Bytes: 1}}, CleanOptions{}, operations)
+	result, err := cleanWithOperations([]Candidate{{root: root, Path: target, Bytes: 1}}, CleanOptions{Root: root}, operations)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +666,8 @@ func TestCleanReportsEmptyQuarantineCleanupWarning(t *testing.T) {
 }
 
 func TestLegacyCleanAndDryRunSurfaceCandidateFailures(t *testing.T) {
-	invalid := Candidate{Path: "invalid\x00path", Bytes: 1}
+	root := t.TempDir()
+	invalid := Candidate{root: root, Path: filepath.Join(root, "invalid\x00path"), Bytes: 1}
 	if _, err := Clean([]Candidate{invalid}); err == nil || !strings.Contains(err.Error(), "clean failed") {
 		t.Fatalf("Clean error = %v", err)
 	}

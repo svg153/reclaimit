@@ -10,7 +10,7 @@ import (
 func hasCategoryEvidence(ctx context.Context, path, category, root string) bool {
 	if category == "python-venv" {
 		if info, err := os.Stat(filepath.Join(path, "pyvenv.cfg")); err == nil && info.Mode().IsRegular() {
-			return true
+			return hasUntrackedEvidence(ctx, path, filepath.Dir(path), root)
 		}
 	}
 	markers := evidenceMarkers(category)
