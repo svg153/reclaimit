@@ -246,7 +246,7 @@ func classifyRepo(ctx context.Context, git GitRunner, path string) Entry {
 }
 
 func classifyRepoWithOptions(ctx context.Context, git GitRunner, path string, verifyRemote bool) Entry {
-	return classifyRepoWithBudget(ctx, git, path, verifyRemote, newEntryBudget(defaultMaxEntries))
+	return classifyRepoWithBudget(ctx, git, path, verifyRemote, newEntryBudget(0))
 }
 
 func classifyRepoWithBudget(ctx context.Context, git GitRunner, path string, verifyRemote bool, budget *entryBudget) Entry {
