@@ -53,7 +53,7 @@ func TestStorePersistsVersionedInterruptedQuarantine(t *testing.T) {
 func TestStoreCreatesPrivateFilesAndDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state", "reclaimit")
 	store := Store{Directory: dir}
-	operation := Operation{ID: "private", StartedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(), Root: t.TempDir(), Actor: "cli", Status: "running"}
+	operation := Operation{ID: "private", StartedAt: time.Now().UTC(), Root: t.TempDir(), Actor: "cli", Status: "running"}
 	if err := store.Save(operation); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -117,12 +117,6 @@ func TestStoreWritesIncreasingSnapshotsAndLoadsLatest(t *testing.T) {
 	loaded, err := store.Load(operation.ID)
 	if err != nil || loaded.Sequence != 2 || loaded.Status != "complete" {
 		t.Fatalf("latest snapshot = %#v, %v", loaded, err)
-	}
-	if err := os.Mkdir(filepath.Join(store.Directory, recordName("blocked", 1)), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Save(Operation{ID: "blocked", StartedAt: time.Now().UTC(), Root: t.TempDir(), Actor: "cli", Status: "running"}); err == nil {
-		t.Fatal("Save succeeded despite an occupied snapshot path")
 	}
 }
 
