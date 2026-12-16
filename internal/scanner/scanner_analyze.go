@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/svg153/reclaimit/internal/filesystem"
+	"github.com/svg153/reclaimit/internal/process"
 )
 
 const defaultWorkers = 8
@@ -36,6 +37,7 @@ type AnalyzeOptions struct {
 	InactiveProjects  time.Duration
 	RiskProfile       string
 	ProjectPolicyFile string
+	ProcessAdapter    process.Adapter
 	IncludeCategories []string
 	ExcludeCategories []string
 	ExcludeGroups     []string
@@ -53,6 +55,7 @@ type projectActivity struct {
 	latestActivity time.Time
 	generatedBytes int64
 	generatedCount int
+	activityState  process.State
 }
 
 type scanChildResult struct {
@@ -213,6 +216,13 @@ func AnalyzeWithContext(ctx context.Context, command string, opts AnalyzeOptions
 	report.TruncatedDirectories = sc.truncatedDirectories.Load()
 	report.MaxDepthReached = int(sc.maxDepthReached.Load())
 	if opts.InactiveProjects > 0 {
+		if opts.ProcessAdapter == nil {
+			opts.ProcessAdapter = process.NewAdapter()
+			sc.opts.ProcessAdapter = opts.ProcessAdapter
+		}
+		if err := sc.inspectProjectActivity(ctx); err != nil {
+			return Report{}, err
+		}
 		report.InactiveProjects = sc.inactiveProjects(time.Now().UTC().Add(-opts.InactiveProjects))
 	}
 	logger.Info("scan completed",
@@ -558,17 +568,69 @@ func (sc *scanContext) inactiveProjects(cutoff time.Time) []InactiveProject {
 		if !project.hasMarker || project.generatedCount == 0 || project.latestActivity.IsZero() || !project.latestActivity.Before(cutoff) {
 			continue
 		}
+		if project.activityState == process.StateActive || project.activityState == process.StateRecent {
+			continue
+		}
+		reason := "project markers and relevant source files are older than the configured threshold; review generated artifacts manually"
+		if project.activityState != process.StateInactive {
+			reason = "process activity could not be verified; review generated artifacts manually"
+		}
 		projects = append(projects, InactiveProject{
 			Path:           project.path,
 			GeneratedBytes: project.generatedBytes,
 			GeneratedCount: project.generatedCount,
 			LastActivity:   project.latestActivity,
+			ActivityState:  project.activityState,
 			ReviewOnly:     true,
-			Reason:         "project markers and relevant source files are older than the configured threshold; review generated artifacts manually",
+			Reason:         reason,
 		})
 	}
 	sort.Slice(projects, func(i, j int) bool { return projects[i].Path < projects[j].Path })
 	return projects
+}
+
+func (sc *scanContext) inspectProjectActivity(ctx context.Context) error {
+	sc.mu.Lock()
+	projects := make([]*projectActivity, 0, len(sc.projects))
+	for _, project := range sc.projects {
+		projects = append(projects, project)
+	}
+	sc.mu.Unlock()
+
+	for _, project := range projects {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		evidence, err := sc.opts.ProcessAdapter.Inspect(ctx, project.path)
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			evidence = process.Evidence{State: process.StateUnknown}
+		}
+		evidence = evidence.Normalize()
+		if evidence.State == process.StateActive && !hasVerifiedProcessMatch(project.path, evidence.Matches) {
+			evidence = process.Evidence{State: process.StateUnknown}
+		}
+		sc.mu.Lock()
+		project.activityState = evidence.State
+		sc.mu.Unlock()
+	}
+	return nil
+}
+
+func hasVerifiedProcessMatch(projectRoot string, matches []process.ProcessContext) bool {
+	for _, match := range matches {
+		if !filepath.IsAbs(match.WorkingDirectory) || !pathWithinRoot(match.WorkingDirectory, projectRoot) {
+			continue
+		}
+		root, rootErr := filepath.EvalSymlinks(projectRoot)
+		workingDirectory, workingErr := filepath.EvalSymlinks(match.WorkingDirectory)
+		if rootErr == nil && workingErr == nil && pathWithinRoot(workingDirectory, root) {
+			return true
+		}
+	}
+	return false
 }
 
 func isProjectMarker(name string) bool {
