@@ -36,6 +36,7 @@ func TestRunAnalyzeLoadsExplicitRulePack(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "project")
 	mustMkdirRootTest(t, filepath.Join(repo, ".git"))
+	// #nosec G204 -- Test fixture invokes the fixed git binary in a t.TempDir() repository.
 	command := exec.Command("git", "-C", repo, "init")
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v\n%s", err, output)

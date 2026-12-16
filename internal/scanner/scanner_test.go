@@ -183,6 +183,7 @@ func customTestCatalog(t *testing.T) RuleCatalog {
 
 func gitRun(t *testing.T, dir string, args ...string) {
 	t.Helper()
+	// #nosec G204 -- Test fixtures pass only literal git subcommands and temporary repository paths.
 	command := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("git %v failed: %v\n%s", args, err, output)
