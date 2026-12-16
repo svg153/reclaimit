@@ -35,6 +35,7 @@ type Candidate struct {
 	RiskLevel   string
 	ModifiedAt  time.Time
 	IsDir       bool
+	root        string
 }
 
 type CategorySummary struct {

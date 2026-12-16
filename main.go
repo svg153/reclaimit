@@ -186,6 +186,7 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		cleanResult, err := scanner.CleanWithOptions(report.SelectedCandidates, scanner.CleanOptions{
 			DryRun: cfg.DryRun,
 			Logger: cfg.Logger,
+			Root:   report.Root,
 		})
 		if err != nil {
 			return exitf(stderr, "error: %v\n", err)

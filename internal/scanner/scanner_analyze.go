@@ -288,6 +288,7 @@ func (sc *scanContext) scanTree(ctx context.Context, parent string, entries []os
 			hasCategoryEvidence(ctx, state.task.path, state.dirCategory.Key, sc.opts.Root) &&
 			IncludeCandidate(state.dirCategory, sc.includeSet, sc.excludeSet, sc.opts.RiskProfile) && state.summary.bytes >= sc.opts.MinCandidateSize {
 			sc.addCandidate(Candidate{
+				root:        sc.opts.Root,
 				Category:    state.dirCategory.Display,
 				CategoryKey: state.dirCategory.Key,
 				Path:        state.task.path,
@@ -427,6 +428,7 @@ func (sc *scanContext) scanFile(path string, info os.FileInfo, inCandidateDir bo
 	fileCategory, fileIsCandidate := MatchFile(path)
 	if fileIsCandidate && !inCandidateDir && IncludeCandidate(fileCategory, sc.includeSet, sc.excludeSet, sc.opts.RiskProfile) && size >= sc.opts.MinCandidateSize {
 		sc.addCandidate(Candidate{
+			root:        sc.opts.Root,
 			Category:    fileCategory.Display,
 			CategoryKey: fileCategory.Key,
 			Path:        path,

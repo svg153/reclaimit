@@ -1,6 +1,7 @@
 package scanner
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -43,6 +44,7 @@ type verifiedCandidate struct {
 	candidate   Candidate
 	actualBytes int64
 	info        os.FileInfo
+	root        string
 }
 
 type cleanOperations struct {
@@ -65,10 +67,7 @@ var defaultCleanOperations = cleanOperations{
 // candidate fails. It preserves the historical API; callers that need the
 // per-candidate audit trail should use CleanWithOptions.
 func Clean(candidates []Candidate) (int64, error) {
-	result, err := CleanWithOptions(candidates, CleanOptions{})
-	if err != nil {
-		return result.DeletedBytes, err
-	}
+	result, _ := CleanWithOptions(candidates, CleanOptions{})
 	if result.FailedCandidates > 0 {
 		return result.DeletedBytes, fmt.Errorf("clean failed for %d candidate(s)", result.FailedCandidates)
 	}
@@ -78,10 +77,7 @@ func Clean(candidates []Candidate) (int64, error) {
 // DryRun validates candidates without removing anything. Missing or changed
 // candidates are skipped, while filesystem failures are returned.
 func DryRun(candidates []Candidate) (int64, error) {
-	result, err := CleanWithOptions(candidates, CleanOptions{DryRun: true})
-	if err != nil {
-		return result.VerifiedBytes, err
-	}
+	result, _ := CleanWithOptions(candidates, CleanOptions{DryRun: true})
 	if result.FailedCandidates > 0 {
 		return result.VerifiedBytes, fmt.Errorf("dry-run failed for %d candidate(s)", result.FailedCandidates)
 	}
@@ -110,7 +106,28 @@ func cleanWithOperations(candidates []Candidate, options CleanOptions, operation
 
 	// Preflight every candidate before deleting any candidate.
 	for _, candidate := range normalized {
-		actualBytes, info, issue := verifyCandidate(candidate)
+		rootValue := options.Root
+		if rootValue == "" {
+			rootValue = candidate.root
+		}
+		root, rootError := canonicalPath(rootValue)
+		var actualBytes int64
+		var info os.FileInfo
+		var issue *CleanIssue
+		if rootValue == "" {
+			issue = &CleanIssue{Status: "skipped", Reason: "candidate has no verified scan root", Bytes: candidate.Bytes}
+		} else if rootError != nil {
+			issue = &CleanIssue{Status: "failed", Reason: fmt.Sprintf("resolve scan root: %v", rootError), Bytes: candidate.Bytes}
+		} else if candidate.root != "" && options.Root != "" {
+			scannedRoot, err := canonicalPath(candidate.root)
+			if err != nil || scannedRoot != root {
+				issue = &CleanIssue{Status: "skipped", Reason: "candidate scan root changed", Bytes: candidate.Bytes}
+			} else {
+				actualBytes, info, issue = verifyCandidateAtRoot(candidate, root)
+			}
+		} else {
+			actualBytes, info, issue = verifyCandidateAtRoot(candidate, root)
+		}
 		if issue != nil {
 			result.addIssue(candidate, *issue)
 			logger.Warn("clean candidate skipped",
@@ -121,7 +138,8 @@ func cleanWithOperations(candidates []Candidate, options CleanOptions, operation
 			continue
 		}
 		result.VerifiedBytes += actualBytes
-		verified = append(verified, verifiedCandidate{candidate: candidate, actualBytes: actualBytes, info: info})
+		candidate.root = root
+		verified = append(verified, verifiedCandidate{candidate: candidate, actualBytes: actualBytes, info: info, root: root})
 		logger.Info("clean candidate verified",
 			"path", candidate.Path,
 			"bytes", actualBytes,
@@ -177,7 +195,7 @@ func cleanWithOperations(candidates []Candidate, options CleanOptions, operation
 // checked again after the rename; changed data is left recoverable instead of
 // being recursively deleted.
 func quarantineAndDelete(item verifiedCandidate, operations cleanOperations) (bool, *CleanIssue) {
-	actualBytes, currentInfo, issue := verifyCandidate(item.candidate)
+	actualBytes, currentInfo, issue := verifyCandidateAtRoot(item.candidate, item.root)
 	if issue != nil {
 		return false, issue
 	}
@@ -202,6 +220,17 @@ func quarantineAndDelete(item verifiedCandidate, operations cleanOperations) (bo
 		return false, &CleanIssue{Status: "failed", Reason: fmt.Sprintf("create quarantine: %v", err), Bytes: item.actualBytes}
 	}
 	quarantinePath := filepath.Join(quarantineDir, "candidate")
+	if issue := validateCandidateScope(Candidate{Path: quarantinePath}, item.root); issue != nil {
+		return false, &CleanIssue{Status: "failed", Reason: "unsafe quarantine path: " + issue.Reason, Bytes: item.actualBytes, QuarantinePath: quarantinePath}
+	}
+	// Repeat admission immediately before detaching the candidate. A marker,
+	// Git index, ignore rule, or ancestor may have changed since preflight.
+	if _, _, issue := verifyCandidateAtRoot(item.candidate, item.root); issue != nil {
+		if cleanupErr := operations.remove(quarantineDir); cleanupErr != nil {
+			issue.Reason += fmt.Sprintf("; empty quarantine cleanup: %v", cleanupErr)
+		}
+		return false, issue
+	}
 	if err := operations.rename(item.candidate.Path, quarantinePath); err != nil {
 		reason := fmt.Sprintf("quarantine rename: %v", err)
 		if cleanupErr := operations.remove(quarantineDir); cleanupErr != nil {
@@ -222,6 +251,9 @@ func quarantineAndDelete(item verifiedCandidate, operations cleanOperations) (bo
 			QuarantinePath: quarantinePath,
 		}
 	}
+	if issue := validateCandidateScope(item.candidate, item.root); issue != nil {
+		return false, &CleanIssue{Status: "failed", Reason: "candidate parent changed during quarantine; data was not deleted", Bytes: item.actualBytes, QuarantinePath: quarantinePath}
+	}
 
 	quarantinedCandidate := item.candidate
 	quarantinedCandidate.Path = quarantinePath
@@ -237,6 +269,9 @@ func quarantineAndDelete(item verifiedCandidate, operations cleanOperations) (bo
 			Bytes:          item.actualBytes,
 			QuarantinePath: quarantinePath,
 		}
+	}
+	if issue := validateCandidateScope(quarantinedCandidate, item.root); issue != nil {
+		return false, &CleanIssue{Status: "failed", Reason: "unsafe quarantine path before deletion: " + issue.Reason, Bytes: item.actualBytes, QuarantinePath: quarantinePath}
 	}
 
 	if err := operations.removeAll(quarantinePath); err != nil {
@@ -285,10 +320,84 @@ func (result *CleanResult) addIssue(candidate Candidate, issue CleanIssue) {
 }
 
 func verifyCandidate(candidate Candidate) (int64, os.FileInfo, *CleanIssue) {
+	if issue := validateCandidateScope(candidate, ""); issue != nil {
+		return 0, nil, issue
+	}
+	return verifyCandidateContents(candidate)
+}
+
+func verifyCandidateAtRoot(candidate Candidate, root string) (int64, os.FileInfo, *CleanIssue) {
+	if issue := validateCandidateScope(candidate, root); issue != nil {
+		return 0, nil, issue
+	}
+	if root != "" && len(evidenceMarkers(candidate.CategoryKey)) > 0 && !hasCategoryEvidence(context.Background(), candidate.Path, candidate.CategoryKey, root) {
+		return 0, nil, &CleanIssue{Status: "skipped", Reason: "project or Git evidence changed since selection", Bytes: candidate.Bytes}
+	}
+	return verifyCandidateContents(candidate)
+}
+
+func validateCandidateScope(candidate Candidate, root string) *CleanIssue {
 	cleanedPath := filepath.Clean(candidate.Path)
 	if candidate.Path == "" || cleanedPath == "." || filepath.Dir(cleanedPath) == cleanedPath {
-		return 0, nil, &CleanIssue{Status: "skipped", Reason: "filesystem roots and empty paths are protected", Bytes: candidate.Bytes}
+		return &CleanIssue{Status: "skipped", Reason: "filesystem roots and empty paths are protected", Bytes: candidate.Bytes}
 	}
+	absolutePath, err := canonicalPath(candidate.Path)
+	if err != nil {
+		return &CleanIssue{Status: "failed", Reason: fmt.Sprintf("resolve candidate path: %v", err), Bytes: candidate.Bytes}
+	}
+	if hasProtectedMetadataComponent(absolutePath) {
+		return &CleanIssue{Status: "skipped", Reason: "repository metadata paths are protected", Bytes: candidate.Bytes}
+	}
+	if root == "" {
+		return nil
+	}
+	if absolutePath == root || !pathWithinRoot(absolutePath, root) {
+		return &CleanIssue{Status: "skipped", Reason: "candidate is outside or equal to the scan root", Bytes: candidate.Bytes}
+	}
+	if info, err := os.Lstat(absolutePath); err == nil {
+		reparse, err := isReparsePoint(absolutePath)
+		if err != nil {
+			return &CleanIssue{Status: "failed", Reason: fmt.Sprintf("inspect candidate path %q: %v", absolutePath, err), Bytes: candidate.Bytes}
+		}
+		if info.Mode()&os.ModeSymlink != 0 || reparse {
+			return &CleanIssue{Status: "skipped", Reason: "symbolic links and reparse points are not cleanup candidates", Bytes: candidate.Bytes}
+		}
+	} else if !os.IsNotExist(err) {
+		return &CleanIssue{Status: "failed", Reason: fmt.Sprintf("inspect candidate path %q: %v", absolutePath, err), Bytes: candidate.Bytes}
+	}
+	for directory := filepath.Dir(absolutePath); ; directory = filepath.Dir(directory) {
+		info, err := os.Lstat(directory)
+		if err != nil {
+			return &CleanIssue{Status: "failed", Reason: fmt.Sprintf("inspect candidate parent %q: %v", directory, err), Bytes: candidate.Bytes}
+		}
+		reparse, err := isReparsePoint(directory)
+		if err != nil {
+			return &CleanIssue{Status: "failed", Reason: fmt.Sprintf("inspect candidate parent %q: %v", directory, err), Bytes: candidate.Bytes}
+		}
+		if info.Mode()&os.ModeSymlink != 0 || reparse {
+			return &CleanIssue{Status: "skipped", Reason: "symbolic link or reparse-point parent is protected", Bytes: candidate.Bytes}
+		}
+		if directory == root {
+			break
+		}
+		if filepath.Dir(directory) == directory {
+			return &CleanIssue{Status: "skipped", Reason: "candidate parent chain does not reach the scan root", Bytes: candidate.Bytes}
+		}
+	}
+	return nil
+}
+
+func hasProtectedMetadataComponent(path string) bool {
+	for _, component := range strings.Split(filepath.Clean(path), string(os.PathSeparator)) {
+		switch strings.ToLower(component) {
+		case ".git", ".hg", ".svn":
+			return true
+		}
+	}
+	return false
+}
+
+func verifyCandidateContents(candidate Candidate) (int64, os.FileInfo, *CleanIssue) {
 	info, err := os.Lstat(candidate.Path)
 	if err != nil {
 		if os.IsNotExist(err) {

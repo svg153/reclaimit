@@ -18,7 +18,7 @@ func TestDryRunReturnsTotalWithoutDeleting(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 
-	candidates := []Candidate{{Path: target, Bytes: 1, IsDir: true}}
+	candidates := []Candidate{{root: root, Path: target, Bytes: 1, IsDir: true}}
 	deleted, err := DryRun(candidates)
 	if err != nil {
 		t.Fatalf("DryRun returned error: %v", err)
@@ -75,7 +75,7 @@ func TestDryRunPartialMissing(t *testing.T) {
 	mustMkdir(t, existing)
 
 	candidates := []Candidate{
-		{Path: existing, Bytes: 0, IsDir: true},
+		{root: root, Path: existing, Bytes: 0, IsDir: true},
 		{Path: "/tmp/nonexistent_dryrun_partial", Bytes: 999},
 	}
 	total, err := DryRun(candidates)
@@ -94,7 +94,7 @@ func TestDryRunDoesNotAffectClean(t *testing.T) {
 	mustMkdir(t, target)
 	mustWriteFile(t, filepath.Join(target, "dep.js"), "x")
 
-	candidates := []Candidate{{Path: target, Bytes: 1, IsDir: true}}
+	candidates := []Candidate{{root: root, Path: target, Bytes: 1, IsDir: true}}
 
 	// DryRun first — should not delete
 	drTotal, err := DryRun(candidates)
@@ -129,7 +129,7 @@ func TestDryRunPermissionError(t *testing.T) {
 	mustMkdir(t, target)
 	mustWriteFile(t, filepath.Join(target, "f.txt"), "x")
 
-	candidates := []Candidate{{Path: target, Bytes: 1, IsDir: true}}
+	candidates := []Candidate{{root: root, Path: target, Bytes: 1, IsDir: true}}
 	total, err := DryRun(candidates)
 	if err != nil {
 		t.Fatalf("DryRun normal: %v", err)
@@ -186,7 +186,7 @@ func TestDryRunReportShowsDeletedBytes(t *testing.T) {
 	mustMkdir(t, target)
 	mustWriteFile(t, filepath.Join(target, "dep.js"), "x")
 
-	candidates := []Candidate{{Path: target, Bytes: 1, IsDir: true}}
+	candidates := []Candidate{{root: root, Path: target, Bytes: 1, IsDir: true}}
 	deleted, err := DryRun(candidates)
 	if err != nil {
 		t.Fatalf("DryRun: %v", err)

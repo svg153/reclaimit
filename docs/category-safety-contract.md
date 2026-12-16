@@ -76,3 +76,7 @@ Before merging a category change:
 - do not add telemetry or treat size as evidence.
 
 For broad generated directory names, a recognized project manifest is necessary but does not override repository evidence. If Git tracks files below a proposed artifact directory, or the directory is excluded by Git ignore rules, analysis omits it. If Git metadata is present but its state cannot be verified, analysis fails closed and omits the candidate.
+
+## Cleanup admission
+
+Cleanup revalidates the scan root and candidate relationship immediately before quarantine. Candidates equal to or outside the scan root, candidates with symbolic-link or reparse-point ancestors, and paths inside `.git`, `.hg`, or `.svn` metadata are skipped. Project markers and Git tracking/ignore state for evidence-based categories are checked again before the candidate is detached. Selection manifests and cleanup plans are compared against a fresh scan, and cleanup repeats admission after import before mutation. If Git or filesystem state cannot be verified, cleanup keeps the data.
