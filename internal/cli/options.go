@@ -110,6 +110,16 @@ func ParseConfig(args []string) (Options, error) {
 			default:
 				return cfg, fmt.Errorf("unsupported rules subcommand %q", args[1])
 			}
+		case "providers":
+			if len(args) == 3 && (args[2] == "-h" || args[2] == "--help") {
+				cfg.Command, cfg.HelpTopic = "help", "providers-docker"
+				return cfg, nil
+			}
+			if len(args) < 2 || args[1] != "docker" {
+				return cfg, errors.New("providers requires the docker provider")
+			}
+			cfg.Command = "providers-docker"
+			args = args[2:]
 		case "help":
 			if len(args) > 2 {
 				return cfg, fmt.Errorf("unexpected arguments after help topic: %q", strings.Join(args[2:], " "))
@@ -241,6 +251,9 @@ func ParseConfig(args []string) (Options, error) {
 	}
 	if (cfg.Command == "rules-list" || cfg.Command == "rules-explain") && cfg.Format == "markdown" {
 		return cfg, errors.New("rules list and explain support plain or json output")
+	}
+	if cfg.Command == "providers-docker" && cfg.Format == "markdown" {
+		return cfg, errors.New("providers docker supports plain or json output")
 	}
 
 	if cfg.Format != "plain" && cfg.Format != "markdown" && cfg.Format != "json" {

@@ -12,6 +12,7 @@ import (
 	"github.com/svg153/reclaimit/internal/cli"
 	"github.com/svg153/reclaimit/internal/doctor"
 	"github.com/svg153/reclaimit/internal/logger"
+	"github.com/svg153/reclaimit/internal/providers"
 	"github.com/svg153/reclaimit/internal/renderer"
 	"github.com/svg153/reclaimit/internal/reportdiff"
 	"github.com/svg153/reclaimit/internal/scanner"
@@ -20,6 +21,9 @@ import (
 
 var Version = "dev"
 var runTUI = tui.Run
+var runDockerProvider = func(ctx context.Context) providers.Result {
+	return (providers.Docker{}).Inventory(ctx)
+}
 
 func Run(args []string, stdout, stderr io.Writer) int {
 	return RunContext(context.Background(), args, stdout, stderr)
@@ -95,6 +99,36 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			return exitf(stderr, "error: writing doctor report: %v\n", err)
 		}
 		return doctor.ExitCode(report)
+	}
+	if cfg.Command == "providers-docker" {
+		result := runDockerProvider(ctx)
+		if cfg.Format == "json" {
+			data, err := json.Marshal(result)
+			if err != nil {
+				return exitf(stderr, "error: encoding provider report\n")
+			}
+			if err := writeString(stdout, string(data)+"\n"); err != nil {
+				return exitf(stderr, "error: writing provider report\n")
+			}
+			return 0
+		}
+		var output strings.Builder
+		if _, err := fmt.Fprintf(&output, "Docker inventory: %s\n", result.Status); err != nil {
+			return exitf(stderr, "error: formatting provider report\n")
+		}
+		if result.Version != "" {
+			fmt.Fprintf(&output, "Server version: %s\n", result.Version)
+		}
+		for _, resource := range result.Resources {
+			fmt.Fprintf(&output, "%s: %d total, %d active, size %s, reclaimable %s; keep=%t report-only=%t\n", resource.Kind, resource.TotalCount, resource.ActiveCount, resource.Size, resource.Reclaimable, resource.Keep, resource.ReportOnly)
+		}
+		if result.Message != "" {
+			fmt.Fprintln(&output, result.Message)
+		}
+		if err := writeString(stdout, output.String()); err != nil {
+			return exitf(stderr, "error: writing provider report\n")
+		}
+		return 0
 	}
 	if cfg.Command == "diff" {
 		diff, err := reportdiff.CompareFiles(cfg.DiffBefore, cfg.DiffAfter)
