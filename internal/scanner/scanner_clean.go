@@ -15,6 +15,7 @@ import (
 type CleanOptions struct {
 	DryRun bool
 	Logger *slog.Logger
+	Root   string
 }
 
 type CleanIssue struct {

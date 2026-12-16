@@ -3,6 +3,7 @@ package scanner
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -278,6 +279,99 @@ func TestCleanSkipsSymbolicLinks(t *testing.T) {
 	}
 	if _, err := os.Lstat(link); err != nil {
 		t.Fatalf("symbolic link was removed: %v", err)
+	}
+}
+
+func TestCleanRejectsCandidateBehindSymlinkedParent(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "project"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "artifact.bin"), []byte("user data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "project")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "project")); err != nil {
+		t.Skipf("symlink creation is unavailable: %v", err)
+	}
+	candidatePath := filepath.Join(root, "project", "artifact.bin")
+	info, err := os.Stat(candidatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := CleanWithOptions([]Candidate{{Path: candidatePath, Bytes: info.Size(), ModifiedAt: info.ModTime()}}, CleanOptions{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.DeletedCandidates != 0 {
+		t.Fatalf("candidate behind symlinked parent was deleted: %#v", result)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "artifact.bin")); err != nil {
+		t.Fatalf("outside fixture data was changed: %v", err)
+	}
+}
+
+func TestCleanRejectsProtectedGitMetadata(t *testing.T) {
+	root := t.TempDir()
+	gitData := filepath.Join(root, "repo", ".git", "objects", "pack")
+	if err := os.MkdirAll(gitData, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	packed := filepath.Join(gitData, "pack.bin")
+	if err := os.WriteFile(packed, []byte("repository data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(packed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := CleanWithOptions([]Candidate{{Path: gitData, Bytes: info.Size()}}, CleanOptions{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.DeletedCandidates != 0 {
+		t.Fatalf("protected Git metadata was deleted: %#v", result)
+	}
+	if _, err := os.Stat(packed); err != nil {
+		t.Fatalf("Git fixture data was changed: %v", err)
+	}
+}
+
+func TestCleanRevalidatesTrackedGenericArtifact(t *testing.T) {
+	root := t.TempDir()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+	runGitFixture(t, root, "init", "-q")
+	if err := os.WriteFile(filepath.Join(root, "Cargo.toml"), []byte("[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "target")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tracked := filepath.Join(target, "source.rs")
+	if err := os.WriteFile(tracked, []byte("fn main() {}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(tracked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate := Candidate{Path: target, CategoryKey: "rust-target", Bytes: info.Size(), IsDir: true}
+	runGitFixture(t, root, "add", "target/source.rs")
+	result, err := CleanWithOptions([]Candidate{candidate}, CleanOptions{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.DeletedCandidates != 0 {
+		t.Fatalf("newly tracked source was deleted: %#v", result)
+	}
+	if _, err := os.Stat(tracked); err != nil {
+		t.Fatalf("tracked source was changed: %v", err)
 	}
 }
 
