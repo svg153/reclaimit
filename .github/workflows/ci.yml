@@ -78,5 +78,5 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version: "1.26.5"
-      - name: Run scanner safety fixtures
-        run: go test ./internal/scanner -run 'TestAnalyze(FindsCandidatesAndGroupsByRepo|GenericArtifactNamesRequireProjectEvidence|ExcludesTrackedAndIgnoredGenericDirectories)$|TestCleanRejects(CandidateBehindSymlinkedParent|CandidateOutsideScanRoot)$|TestCleanProtectsVersionControlMetadata$|TestCleanRevalidates(TrackedAndIgnoredGenericArtifacts|IgnoreStateBeforeQuarantine|ProjectMarkerBeforeQuarantine)$' -count=1
+      - name: Run adversarial safety suites
+        run: go test ./ ./internal/artifacts ./internal/scanner -run '^(Test(Classify|Clean|Quarantine|Analyze|DryRun|SelectionManifest|CleanupPlan).*)$' -count=1

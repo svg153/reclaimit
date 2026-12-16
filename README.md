@@ -40,7 +40,7 @@ Run `reclaimit doctor` after installing to check the local binary, runtime, and 
 - Exports and imports versioned JSON selection manifests for repeatable,
   auditable dry runs; changed or missing candidates fail closed and are reported.
 - Classifies agent worktrees and clones by git safety (`reclaimit classify`),
-  separating safe leftovers from directories holding unpushed work.
+  separating review-only cached reachability from directories holding unpushed work.
 - Ships as one Go binary for Linux, macOS, and Windows.
 
 ## Quick start

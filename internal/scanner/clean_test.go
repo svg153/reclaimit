@@ -239,6 +239,30 @@ func TestCleanReportsQuarantineFailureAndContinues(t *testing.T) {
 	}
 }
 
+func TestCleanPermissionDeniedRenameFailsClosed(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "candidate.bin")
+	if err := os.WriteFile(path, []byte("user data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	operations := defaultCleanOperations
+	operations.rename = func(string, string) error { return os.ErrPermission }
+	result, err := cleanWithOperations([]Candidate{{root: root, Path: path, Bytes: 9}}, CleanOptions{Root: root}, operations)
+	if err != nil {
+		t.Fatalf("cleanWithOperations returned error: %v", err)
+	}
+	if result.FailedCandidates != 1 || result.DeletedCandidates != 0 {
+		t.Fatalf("permission-denied quarantine result = %#v", result)
+	}
+	if !strings.Contains(result.Issues[0].Reason, os.ErrPermission.Error()) {
+		t.Fatalf("permission failure reason = %q", result.Issues[0].Reason)
+	}
+	contents, err := os.ReadFile(path)
+	if err != nil || string(contents) != "user data" {
+		t.Fatalf("permission-denied candidate changed: content=%q err=%v", contents, err)
+	}
+}
+
 func TestCleanReportsRecoverableDeleteFailure(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(root, "candidate.bin")
