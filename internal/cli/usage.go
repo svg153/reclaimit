@@ -124,6 +124,8 @@ Flags:
       load and validate a versioned JSON selection manifest
   -export-plan FILE
       write a reviewed cleanup plan for a later dry run or apply
+  -target-free-bytes BYTES
+      plan candidates to reach this available free-space target (requires analyze and -export-plan)
   -plan FILE
       load and validate a cleanup plan for clean
   -include-category VALUE

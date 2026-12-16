@@ -225,6 +225,17 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			return exitf(stderr, "error: %v\n", err)
 		}
 	}
+	if cfg.TargetFreeSet {
+		plan, err := scanner.PlanForTarget(report, cfg.TargetFreeBytes)
+		if err != nil {
+			return exitf(stderr, "error: %v\n", err)
+		}
+		report.TargetPlan = ptrTargetPlanSummary(plan.Summary())
+		report.SelectedCandidates = plan.Candidates
+		report.SelectedBytes = plan.EstimatedReclaimBytes
+		report.SelectedCategorySummaries = scanner.SummarizeCategories(plan.Candidates)
+		report.SelectedGroupSummaries = scanner.SummarizeGroups(plan.Candidates, cfg.TopGroups)
+	}
 	if cfg.PlanExport != "" && cfg.Command != "tui" {
 		if err := scanner.WriteCleanupPlanWithPolicy(cfg.PlanExport, report.Root, report.SelectedCandidates, report.PolicyVersion, report.PolicyFingerprint); err != nil {
 			return exitf(stderr, "error: %v\n", err)
@@ -440,11 +451,16 @@ func toScannerOpts(cfg cli.Options) scanner.AnalyzeOptions {
 		InactiveProjects:  cfg.InactiveProjects,
 		RiskProfile:       cfg.RiskProfile,
 		ProjectPolicyFile: cfg.ProjectPolicyFile,
+		TargetPlanning:    cfg.TargetFreeSet,
 		IncludeCategories: cfg.IncludeCategories,
 		ExcludeCategories: cfg.ExcludeCategories,
 		ExcludeGroups:     cfg.ExcludeGroups,
 		ExcludePaths:      cfg.ExcludePaths,
 	}
+}
+
+func ptrTargetPlanSummary(summary scanner.TargetPlanSummary) *scanner.TargetPlanSummary {
+	return &summary
 }
 
 func writeSelection(stdout io.Writer, cfg cli.Options, selection tui.Selection) error {

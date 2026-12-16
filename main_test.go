@@ -145,6 +145,46 @@ func TestRunAnalyzeLoadsExplicitRulePack(t *testing.T) {
 	t.Fatalf("custom candidate missing from report: %+v", report.Candidates)
 }
 
+func TestRunAnalyzeExportsFailClosedTargetPlan(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	cache := filepath.Join(project, "__pycache__")
+	mustMkdirRootTest(t, cache)
+	if err := os.WriteFile(filepath.Join(cache, "module.pyc"), []byte("cached bytecode"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	planPath := filepath.Join(t.TempDir(), "target-plan.json")
+	var stdout, stderr bytes.Buffer
+	code := RunContext(context.Background(), []string{
+		"analyze", "--root", root, "--min-candidate-size", "1", "--target-free-bytes", "4611686018427387904",
+		"--export-plan", planPath, "--format", "json",
+	}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("target plan analyze code=%d stderr=%s", code, stderr.String())
+	}
+	var report struct {
+		Candidates []struct {
+			ActivityState    string `json:"activity_state"`
+			RegenerationCost string `json:"regeneration_cost"`
+		} `json:"candidates"`
+		TargetPlan struct {
+			TargetAvailableBytes  int64 `json:"target_available_bytes"`
+			UnmetTargetBytes      int64 `json:"unmet_target_bytes"`
+			EstimatedReclaimBytes int64 `json:"estimated_reclaim_bytes"`
+		} `json:"target_plan"`
+		SelectedCandidates []json.RawMessage `json:"selected_candidates"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatalf("decode target plan report: %v\n%s", err, stdout.String())
+	}
+	if report.TargetPlan.TargetAvailableBytes != 1<<62 || report.TargetPlan.UnmetTargetBytes == 0 || report.TargetPlan.EstimatedReclaimBytes != 0 || len(report.Candidates) != 1 || report.Candidates[0].ActivityState == "inactive" || report.Candidates[0].RegenerationCost != "low" || len(report.SelectedCandidates) != 0 {
+		t.Fatalf("target planning did not fail closed on unknown activity: %+v\n%s", report, stdout.String())
+	}
+	if _, err := scanner.ReadCleanupPlan(planPath); err != nil {
+		t.Fatalf("exported immutable cleanup plan is invalid: %v", err)
+	}
+}
+
 func TestRunCleanRevalidatesExplicitRulePackCandidates(t *testing.T) {
 	root, target, packPath := cleanRulePackFixture(t)
 	var stdout, stderr bytes.Buffer

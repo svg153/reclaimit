@@ -35,6 +35,7 @@ type AnalyzeOptions struct {
 	Workers           int
 	OlderThan         time.Duration
 	InactiveProjects  time.Duration
+	TargetPlanning    bool
 	RiskProfile       string
 	ProjectPolicyFile string
 	ProcessAdapter    process.Adapter
@@ -205,6 +206,18 @@ func AnalyzeWithContext(ctx context.Context, command string, opts AnalyzeOptions
 	if opts.OlderThan > 0 {
 		FilterCandidatesByAge(&report, opts.OlderThan, time.Now().UTC())
 	}
+	if opts.InactiveProjects > 0 || opts.TargetPlanning {
+		if opts.ProcessAdapter == nil {
+			opts.ProcessAdapter = process.NewAdapter()
+			sc.opts.ProcessAdapter = opts.ProcessAdapter
+		}
+		if err := sc.inspectProjectActivity(ctx); err != nil {
+			return Report{}, err
+		}
+		if opts.InactiveProjects > 0 {
+			report.InactiveProjects = sc.inactiveProjects(time.Now().UTC().Add(-opts.InactiveProjects))
+		}
+	}
 	SortCandidates(report.Candidates)
 	report.CandidateBytes = SumCandidateBytes(report.Candidates)
 	report.CategorySummaries = SummarizeCategories(report.Candidates)
@@ -215,16 +228,6 @@ func AnalyzeWithContext(ctx context.Context, command string, opts AnalyzeOptions
 	report.EntriesSkipped = sc.entriesSkipped.Load()
 	report.TruncatedDirectories = sc.truncatedDirectories.Load()
 	report.MaxDepthReached = int(sc.maxDepthReached.Load())
-	if opts.InactiveProjects > 0 {
-		if opts.ProcessAdapter == nil {
-			opts.ProcessAdapter = process.NewAdapter()
-			sc.opts.ProcessAdapter = opts.ProcessAdapter
-		}
-		if err := sc.inspectProjectActivity(ctx); err != nil {
-			return Report{}, err
-		}
-		report.InactiveProjects = sc.inactiveProjects(time.Now().UTC().Add(-opts.InactiveProjects))
-	}
 	logger.Info("scan completed",
 		"candidates", len(report.Candidates),
 		"reclaimable_bytes", report.CandidateBytes,
@@ -514,6 +517,7 @@ func (sc *scanContext) addCandidate(candidate Candidate) {
 	candidate.policyVersion = PolicyVersion
 	candidate.policySnapshot = sc.report.PolicyFingerprint
 	if rule, ok := ruleByID(sc.opts.Catalog, candidate.CategoryKey); ok {
+		candidate.RegenerationCost = RegenerationCost(rule.Cost)
 		candidate.policy = fingerprintCandidatePolicySnapshot(candidate.policySnapshot, rule)
 		if override, found := sc.projectPolicy.OverrideFor(candidate.Path); found {
 			candidate.ProjectOverride = override.Mode
@@ -614,6 +618,11 @@ func (sc *scanContext) inspectProjectActivity(ctx context.Context) error {
 		}
 		sc.mu.Lock()
 		project.activityState = evidence.State
+		for i := range sc.report.Candidates {
+			if sc.report.Candidates[i].Group == project.path {
+				sc.report.Candidates[i].ActivityState = evidence.State
+			}
+		}
 		sc.mu.Unlock()
 	}
 	return nil

@@ -563,6 +563,25 @@ func TestParseConfigCleanupPlanFlags(t *testing.T) {
 	}
 }
 
+func TestParseConfigTargetFreeBytes(t *testing.T) {
+	cfg, err := ParseConfig([]string{"analyze", "--target-free-bytes", "0", "--export-plan", "target-plan.json"})
+	if err != nil {
+		t.Fatalf("ParseConfig target plan flags: %v", err)
+	}
+	if !cfg.TargetFreeSet || cfg.TargetFreeBytes != 0 || cfg.PlanExport != "target-plan.json" {
+		t.Fatalf("unexpected target plan options: %+v", cfg)
+	}
+	for _, args := range [][]string{
+		{"analyze", "--target-free-bytes", "1"},
+		{"clean", "--target-free-bytes", "1", "--export-plan", "target-plan.json"},
+		{"analyze", "--target-free-bytes", "-1", "--export-plan", "target-plan.json"},
+	} {
+		if _, err := ParseConfig(args); err == nil {
+			t.Errorf("ParseConfig(%v) unexpectedly succeeded", args)
+		}
+	}
+}
+
 // TestParseConfigClassifyCommand validates classify command parsing.
 func TestParseConfigClassifyCommand(t *testing.T) {
 	root := t.TempDir()
