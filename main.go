@@ -141,6 +141,9 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			if err != nil {
 				return exitf(stderr, "error: %v\n", err)
 			}
+			if cfg.Command == "clean" && len(mismatches) > 0 {
+				return exitf(stderr, "error: clean selection validation failed for %d candidate(s)\n", len(mismatches))
+			}
 		}
 		report.SelectionMismatches = mismatches
 		report.Candidates = selected
@@ -202,10 +205,11 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			}
 		}
 
-		cleanResult, err := scanner.CleanWithOptions(report.SelectedCandidates, scanner.CleanOptions{
-			DryRun: cfg.DryRun,
-			Logger: cfg.Logger,
-			Root:   report.Root,
+		cleanResult, err := scanner.CleanWithContext(ctx, report.SelectedCandidates, scanner.CleanOptions{
+			DryRun:  cfg.DryRun,
+			Logger:  cfg.Logger,
+			Root:    report.Root,
+			Catalog: analyzeOpts.Catalog,
 		})
 		if err != nil {
 			return exitf(stderr, "error: %v\n", err)
@@ -227,10 +231,12 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 				return exitf(stderr, "error: %v\n", err)
 			}
 		} else {
+			postCleanOpts := toScannerOpts(cfg)
+			postCleanOpts.Catalog = analyzeOpts.Catalog
 			postCleanReport, err := scanner.AnalyzeWithContext(
 				ctx,
 				cfg.Command,
-				toScannerOpts(cfg),
+				postCleanOpts,
 				cfg.Logger,
 			)
 			if err != nil {

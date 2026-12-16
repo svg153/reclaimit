@@ -36,6 +36,7 @@ type Candidate struct {
 	ModifiedAt  time.Time
 	IsDir       bool
 	root        string
+	policy      string
 }
 
 type CategorySummary struct {

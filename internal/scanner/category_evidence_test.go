@@ -47,3 +47,16 @@ func TestEvidenceIsUntrackedWithoutRepositoryAndWithoutGitConstraint(t *testing.
 		t.Fatal("evidence without Git constraints should pass")
 	}
 }
+
+func TestBuiltInCategoryEvidenceHelpers(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !hasCategoryEvidence(context.Background(), filepath.Join(root, "node_modules"), "node-modules", root) {
+		t.Fatal("built-in category evidence should be satisfied")
+	}
+	if !categoryRequiresEvidence("node-modules") || categoryRequiresEvidence("python-cache") {
+		t.Fatal("built-in evidence requirement lookup returned incorrect values")
+	}
+}

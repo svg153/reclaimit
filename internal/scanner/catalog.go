@@ -1,6 +1,9 @@
 package scanner
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -251,4 +254,10 @@ func ruleByID(catalog RuleCatalog, id string) (Rule, bool) {
 		}
 	}
 	return Rule{}, false
+}
+
+func ruleFingerprint(rule Rule) string {
+	encoded, _ := json.Marshal(rule)
+	digest := sha256.Sum256(encoded)
+	return hex.EncodeToString(digest[:])
 }

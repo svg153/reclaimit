@@ -215,8 +215,8 @@ func ParseConfig(args []string) (Options, error) {
 	if cfg.Command == "rules-validate" && cfg.RulesFile == "" {
 		return cfg, errors.New("rules validate requires --rules-file")
 	}
-	if cfg.RulesFile != "" && cfg.Command != "rules-validate" && cfg.Command != "analyze" {
-		return cfg, errors.New("--rules-file is supported only with analyze and rules validate")
+	if cfg.RulesFile != "" && cfg.Command != "rules-validate" && cfg.Command != "analyze" && cfg.Command != "clean" {
+		return cfg, errors.New("--rules-file is supported only with analyze, clean, and rules validate")
 	}
 
 	if cfg.Format != "plain" && cfg.Format != "markdown" && cfg.Format != "json" {

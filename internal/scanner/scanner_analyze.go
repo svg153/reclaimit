@@ -461,6 +461,9 @@ func (sc *scanContext) scanFile(ctx context.Context, path string, info os.FileIn
 }
 
 func isCustomRuleID(id string) bool {
+	if id == "" {
+		return false
+	}
 	_, builtIn := builtInRuleByID(id)
 	return !builtIn
 }
@@ -485,6 +488,11 @@ func (sc *scanContext) groupFor(path string) string {
 func (sc *scanContext) addCandidate(candidate Candidate) {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
+	if isCustomRuleID(candidate.CategoryKey) {
+		if rule, ok := ruleByID(sc.opts.Catalog, candidate.CategoryKey); ok {
+			candidate.policy = ruleFingerprint(rule)
+		}
+	}
 	key := candidate.CategoryKey + ":" + candidate.Path
 	if _, exists := sc.candidateByKey[key]; exists {
 		return

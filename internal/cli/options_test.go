@@ -186,7 +186,7 @@ func TestParseConfigRulesValidateRequiresExplicitLocalFile(t *testing.T) {
 	}
 }
 
-func TestParseConfigAllowsRulesFileForAnalyzeOnly(t *testing.T) {
+func TestParseConfigAllowsRulesFileForAnalyzeAndClean(t *testing.T) {
 	cfg, err := ParseConfig([]string{"analyze", "--rules-file", "team-rules.json"})
 	if err != nil {
 		t.Fatalf("ParseConfig analyze with rules file: %v", err)
@@ -194,8 +194,12 @@ func TestParseConfigAllowsRulesFileForAnalyzeOnly(t *testing.T) {
 	if cfg.Command != "analyze" || cfg.RulesFile != "team-rules.json" {
 		t.Fatalf("analyze config = %+v", cfg)
 	}
-	if _, err := ParseConfig([]string{"clean", "--rules-file", "team-rules.json"}); err == nil {
-		t.Fatal("clean must reject --rules-file until clean revalidation is implemented")
+	cfg, err = ParseConfig([]string{"clean", "--rules-file", "team-rules.json"})
+	if err != nil {
+		t.Fatalf("ParseConfig clean with rules file: %v", err)
+	}
+	if cfg.Command != "clean" || cfg.RulesFile != "team-rules.json" {
+		t.Fatalf("clean config = %+v", cfg)
 	}
 }
 
