@@ -328,7 +328,10 @@ func ParseConfig(args []string) (Options, error) {
 			return cfg, errors.New("history restore supports plain output only")
 		}
 	}
-	if cfg.Format != "plain" && cfg.Format != "markdown" && cfg.Format != "json" {
+	if cfg.Format == "sarif" && cfg.Command != "analyze" {
+		return cfg, errors.New("SARIF format is only supported for analyze")
+	}
+	if cfg.Format != "plain" && cfg.Format != "markdown" && cfg.Format != "json" && cfg.Format != "sarif" {
 		return cfg, fmt.Errorf("unsupported format %q", cfg.Format)
 	}
 	if cfg.GroupMode != "repo" && cfg.GroupMode != "depth" {
