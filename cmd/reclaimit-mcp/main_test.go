@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestRunRejectsInvalidArgumentsAndRoots(t *testing.T) {
@@ -45,5 +48,16 @@ func TestMainPassesExitCode(t *testing.T) {
 	main()
 	if code != 2 {
 		t.Fatalf("main exit code = %d, want 2", code)
+	}
+}
+
+func TestRunReturnsWhenServerStopsCleanly(t *testing.T) {
+	oldServe := serveMCP
+	defer func() { serveMCP = oldServe }()
+	serveMCP = func(context.Context, *mcp.Server, mcp.Transport) error { return nil }
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"--root", t.TempDir()}, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("run code=%d stderr=%q, want clean return", code, stderr.String())
 	}
 }
