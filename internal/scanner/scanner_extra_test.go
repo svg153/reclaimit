@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -64,6 +65,7 @@ func TestAnalyzeSkipsPermissionDeniedDir(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "project")
 	mustMkdir(t, filepath.Join(repo, ".git"))
+	mustWriteFile(t, filepath.Join(repo, "package.json"), "{}")
 	mustMkdir(t, filepath.Join(repo, "node_modules"))
 	mustWriteFile(t, filepath.Join(repo, "node_modules", "dep.js"), strings.Repeat("a", 2<<20))
 
@@ -91,6 +93,7 @@ func TestAnalyzeIgnoresSymlinks(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "project")
 	mustMkdir(t, filepath.Join(repo, ".git"))
+	mustWriteFile(t, filepath.Join(repo, "package.json"), "{}")
 	mustMkdir(t, filepath.Join(repo, "node_modules", "pkg"))
 	mustWriteFile(t, filepath.Join(repo, "node_modules", "pkg", "bundle.js"), strings.Repeat("a", 2<<20))
 
@@ -118,6 +121,7 @@ func TestExcludeGroupAndPathCombined(t *testing.T) {
 	repoC := filepath.Join(root, "repo-c")
 	for _, repo := range []string{repoA, repoB, repoC} {
 		mustMkdir(t, filepath.Join(repo, ".git"))
+		mustWriteFile(t, filepath.Join(repo, "package.json"), "{}")
 		mustMkdir(t, filepath.Join(repo, "node_modules"))
 		mustWriteFile(t, filepath.Join(repo, "node_modules", "dep.js"), strings.Repeat("x", 2<<20))
 	}
@@ -179,9 +183,10 @@ func TestAnalyzeInactiveProjectsAreReviewOnly(t *testing.T) {
 		mustMkdir(t, filepath.Join(project, ".git"))
 		mustWriteFile(t, filepath.Join(project, "go.mod"), "module example\n")
 		mustWriteFile(t, filepath.Join(project, "main.go"), "package main\n")
+		mustWriteFile(t, filepath.Join(project, "package.json"), "{}")
 		mustMkdir(t, filepath.Join(project, "node_modules"))
 		mustWriteFile(t, filepath.Join(project, "node_modules", "dep.js"), strings.Repeat("x", 1024))
-		for _, path := range []string{filepath.Join(project, ".git"), filepath.Join(project, "go.mod"), filepath.Join(project, "main.go"), filepath.Join(project, "node_modules"), filepath.Join(project, "node_modules", "dep.js")} {
+		for _, path := range []string{filepath.Join(project, ".git"), filepath.Join(project, "go.mod"), filepath.Join(project, "main.go"), filepath.Join(project, "package.json"), filepath.Join(project, "node_modules"), filepath.Join(project, "node_modules", "dep.js")} {
 			if err := os.Chtimes(path, old, old); err != nil {
 				t.Fatal(err)
 			}
@@ -194,7 +199,7 @@ func TestAnalyzeInactiveProjectsAreReviewOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(report.InactiveProjects) != 1 {
-			t.Fatalf("expected one inactive project, got %+v", report.InactiveProjects)
+			t.Fatalf("expected one inactive project, got %+v candidates=%+v", report.InactiveProjects, report.Candidates)
 		}
 		finding := report.InactiveProjects[0]
 		if finding.Path != project || !finding.ReviewOnly || finding.GeneratedCount != 1 || len(report.SelectedCandidates) != 1 {
@@ -307,5 +312,97 @@ func TestAnalyzeFindsMacOSCandidates(t *testing.T) {
 	}
 	if !foundTrashes {
 		t.Error("expected to find .Trashes directory as candidate")
+	}
+}
+
+func TestAnalyzeGenericArtifactNamesRequireProjectEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		project   bool
+		wantFound bool
+		category  string
+		artifact  string
+	}{
+		{name: "cargo target outside project", artifact: "target"},
+		{name: "cargo target in project", project: true, wantFound: true, category: "rust-target", artifact: "target"},
+		{name: "generic build outside project", artifact: "build"},
+		{name: "generic dist outside project", artifact: "dist"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			artifact := filepath.Join(root, tc.artifact)
+			mustMkdir(t, artifact)
+			mustWriteFile(t, filepath.Join(artifact, "artifact.bin"), strings.Repeat("x", 128))
+			if tc.project {
+				mustWriteFile(t, filepath.Join(root, "Cargo.toml"), "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n")
+			}
+			report, err := AnalyzeWithOptions("analyze", analyzeConfig(root), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, candidate := range report.Candidates {
+				if candidate.Path == artifact && (tc.category == "" || candidate.CategoryKey == tc.category) {
+					found = true
+				}
+			}
+			if found != tc.wantFound {
+				t.Fatalf("candidate found = %v, want %v", found, tc.wantFound)
+			}
+		})
+	}
+}
+
+func TestAnalyzeExcludesTrackedAndIgnoredGenericDirectories(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+	for _, tc := range []struct {
+		name     string
+		artifact string
+		marker   string
+		tracked  bool
+	}{
+		{name: "tracked source in target", artifact: "target", marker: "Cargo.toml", tracked: true},
+		{name: "ignored build output", artifact: "build", marker: "package.json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			runGitFixture(t, root, "init", "-q")
+			markerContents := "{}"
+			if tc.marker == "Cargo.toml" {
+				markerContents = "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n"
+			}
+			mustWriteFile(t, filepath.Join(root, tc.marker), markerContents)
+			artifact := filepath.Join(root, tc.artifact)
+			mustMkdir(t, artifact)
+			if tc.tracked {
+				mustWriteFile(t, filepath.Join(artifact, "source.rs"), "fn main() {}")
+				runGitFixture(t, root, "add", filepath.Join(tc.artifact, "source.rs"))
+			} else {
+				mustWriteFile(t, filepath.Join(root, ".gitignore"), "build/\n")
+				mustWriteFile(t, filepath.Join(artifact, "output.js"), "generated")
+			}
+			report, err := AnalyzeWithOptions("analyze", analyzeConfig(root), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, candidate := range report.Candidates {
+				if candidate.Path == artifact {
+					t.Fatalf("unsafe generic directory became a candidate: %+v", candidate)
+				}
+			}
+		})
+	}
+}
+
+func runGitFixture(t *testing.T, directory string, args ...string) {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	// #nosec G204 -- test helper invokes the fixed git executable with fixture-only arguments.
+	command := exec.Command("git", append([]string{"-C", directory}, args...)...)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("git %v failed: %v\n%s", args, err, output)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,8 +15,10 @@ func TestAnalyzeFindsCandidatesAndGroupsByRepo(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "project")
 	mustMkdir(t, filepath.Join(repo, ".git"))
+	mustWriteFile(t, filepath.Join(repo, "package.json"), "{}")
 	mustMkdir(t, filepath.Join(repo, "node_modules", "pkg"))
 	mustMkdir(t, filepath.Join(repo, ".venv", "bin"))
+	mustWriteFile(t, filepath.Join(repo, ".venv", "pyvenv.cfg"), "home = python\n")
 	mustMkdir(t, filepath.Join(repo, "src", "__pycache__"))
 	mustWriteFile(t, filepath.Join(repo, "node_modules", "pkg", "bundle.js"), strings.Repeat("a", 3<<20))
 	mustWriteFile(t, filepath.Join(repo, ".venv", "bin", "python"), strings.Repeat("b", 2<<20))
@@ -53,6 +56,7 @@ func TestExcludeGroupSkipsNestedCandidates(t *testing.T) {
 	workspace := filepath.Join(root, "workspace")
 	repo := filepath.Join(workspace, "repo-a")
 	mustMkdir(t, filepath.Join(repo, ".git"))
+	mustWriteFile(t, filepath.Join(repo, "package.json"), "{}")
 	mustMkdir(t, filepath.Join(repo, "node_modules"))
 	mustWriteFile(t, filepath.Join(repo, "node_modules", "dep.js"), strings.Repeat("x", 1024))
 
@@ -81,6 +85,7 @@ func TestExcludeGroupSkipsNestedCandidates(t *testing.T) {
 func TestAnalyzeRiskProfileConservativeSkipsReviewCategories(t *testing.T) {
 	root := t.TempDir()
 	mustMkdir(t, filepath.Join(root, "node_modules"))
+	mustWriteFile(t, filepath.Join(root, "package.json"), "{}")
 	mustMkdir(t, filepath.Join(root, ".cache"))
 	mustWriteFile(t, filepath.Join(root, "node_modules", "dep.js"), strings.Repeat("x", 1024))
 	mustWriteFile(t, filepath.Join(root, ".cache", "artifact"), strings.Repeat("x", 1024))
@@ -208,6 +213,15 @@ func mustMkdir(t *testing.T, path string) {
 	t.Helper()
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		t.Fatalf("mkdir %s: %v", path, err)
+	}
+	if filepath.Base(path) == ".git" {
+		t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+		t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+		// #nosec G204 -- test helper invokes the fixed git executable to initialize fixtures.
+		cmd := exec.Command("git", "-C", filepath.Dir(path), "init", "-q")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("initialize Git fixture: %v\n%s", err, output)
+		}
 	}
 }
 

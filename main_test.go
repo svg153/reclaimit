@@ -21,6 +21,14 @@ func mustMkdirRootTest(t *testing.T, path string) {
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		t.Fatalf("mkdir %s: %v", path, err)
 	}
+	if filepath.Base(path) == "node_modules" {
+		manifest := filepath.Join(filepath.Dir(path), "package.json")
+		if _, err := os.Stat(manifest); os.IsNotExist(err) {
+			if err := os.WriteFile(manifest, []byte("{}"), 0o644); err != nil {
+				t.Fatalf("write project manifest %s: %v", manifest, err)
+			}
+		}
+	}
 }
 
 func TestRun_Version(t *testing.T) {
