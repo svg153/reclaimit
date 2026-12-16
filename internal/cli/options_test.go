@@ -604,3 +604,49 @@ func TestParseConfigClassifyCommand(t *testing.T) {
 		t.Fatalf("unexpected classify help config: %+v, %v", help, err)
 	}
 }
+
+
+func TestParseHistoryCommandsAndHelp(t *testing.T) {
+	tests := []struct {
+		name, args, command, topic string
+		wantError bool
+	}{
+		{"list", "history list", "history-list", "", false},
+		{"show", "history show --id abc-123", "history-show", "", false},
+		{"show requires id", "history show", "", "", true},
+		{"list rejects id", "history list --id abc", "", "", true},
+		{"reject markdown", "history list --format markdown", "", "", true},
+		{"missing subcommand", "history", "", "", true},
+		{"unknown subcommand", "history delete", "", "", true},
+		{"help topic", "help history", "help", "history", false},
+		{"history help", "history --help", "help", "history", false},
+		{"list help", "history list --help", "help", "history-list", false},
+		{"show help", "history show --help", "help", "history-show", false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cfg, err := ParseConfig(strings.Fields(test.args))
+			if test.wantError {
+				if err == nil {
+					t.Fatalf("ParseConfig(%q) unexpectedly succeeded", test.args)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ParseConfig(%q): %v", test.args, err)
+			}
+			if cfg.Command != test.command || cfg.HelpTopic != test.topic {
+				t.Fatalf("command/topic = %q/%q, want %q/%q", cfg.Command, cfg.HelpTopic, test.command, test.topic)
+			}
+		})
+	}
+}
+
+func TestHistoryUsageTopics(t *testing.T) {
+	usage := UsageText("history")
+	if !strings.Contains(usage, "reclaimit history list") ||
+		!strings.Contains(usage, "reclaimit history show --id ID") ||
+		!strings.Contains(usage, "--anonymous") {
+		t.Fatalf("history usage is incomplete: %s", usage)
+	}
+}

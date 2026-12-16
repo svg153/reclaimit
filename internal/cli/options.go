@@ -307,9 +307,6 @@ func ParseConfig(args []string) (Options, error) {
 	if cfg.Command == "history-show" && cfg.HistoryID == "" {
 		return cfg, errors.New("history show requires --id")
 	}
-	if cfg.Command == "history-list" && cfg.HistoryID != "" {
-		return cfg, errors.New("history list does not accept --id")
-	}
 	if cfg.Format != "plain" && cfg.Format != "markdown" && cfg.Format != "json" {
 		return cfg, fmt.Errorf("unsupported format %q", cfg.Format)
 	}
