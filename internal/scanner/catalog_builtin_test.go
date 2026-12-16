@@ -58,6 +58,63 @@ func TestBuiltInEcosystemRulesAreNarrowAndReviewOnly(t *testing.T) {
 	}
 }
 
+func TestAgentArtifactPathsAreExactAndOptIn(t *testing.T) {
+	catalog := BuiltInRuleCatalog()
+	paths := []struct {
+		category string
+		path     string
+	}{
+		{category: "agent-worktrees", path: "/home/user/.copilot/copilot-worktrees"},
+		{category: "agent-worktrees", path: "/home/user/.codex/worktrees"},
+		{category: "agent-worktrees", path: "/home/user/.claude/worktrees"},
+		{category: "agent-worktrees", path: "/home/user/.cursor/worktrees"},
+		{category: "agent-worktrees", path: "/home/user/.opencode/worktrees"},
+		{category: "agent-worktrees", path: "/home/user/.local/share/opencode/worktree"},
+		{category: "agent-session-state", path: "/home/user/.copilot/history-session-state"},
+		{category: "agent-session-state", path: "/home/user/.claude/projects"},
+		{category: "agent-session-state", path: "/home/user/.claude/file-history"},
+		{category: "agent-session-state", path: "/home/user/.cursor/chats"},
+		{category: "agent-session-state", path: "/home/user/.cursor/ai-tracking"},
+		{category: "agent-session-state", path: "/home/user/.local/share/opencode/storage"},
+		{category: "agent-session-state", path: "/home/user/.local/share/opencode/snapshot"},
+		{category: "agent-plugin-cache", path: "/home/user/.claude/plugins/cache"},
+		{category: "agent-plugin-cache", path: "/home/user/.codex/plugins/cache"},
+		{category: "agent-tool-cache", path: "/home/user/.cache/opencode"},
+		{category: "agent-tool-cache", path: "/home/user/.codex/cache"},
+		{category: "vscode-vsix-cache", path: "/home/user/Library/Application Support/Cursor/CachedExtensionVSIXs"},
+	}
+	for _, fixture := range paths {
+		category, matched := MatchDirectoryForCatalog(fixture.path, catalog)
+		if !matched || category.Key != fixture.category {
+			t.Errorf("MatchDirectoryForCatalog(%q) = (%q, %v), want %q", fixture.path, category.Key, matched, fixture.category)
+			continue
+		}
+		wantDefault := fixture.category != "agent-worktrees" && fixture.category != "agent-session-state"
+		if got := IncludeCandidate(category, nil, nil, "balanced"); got != wantDefault {
+			t.Errorf("default inclusion for %q = %v, want %v", fixture.path, got, wantDefault)
+		}
+	}
+	for _, path := range []string{
+		"/home/user/.claude/projects-copy",
+		"/home/user/.cursor/worktree-copy",
+		"/home/user/.opencode/other",
+		"/home/user/.claude",
+		"/home/user/.local/share/claude/versions",
+		"/home/user/.local/share/cursor-agent/versions",
+		"/home/user/.copilot/pkg/universal",
+	} {
+		if _, matched := MatchDirectoryForCatalog(path, catalog); matched {
+			t.Errorf("unrelated path %q matched an agent rule", path)
+		}
+	}
+}
+
+func TestBuiltInRuleCatalogVersionTracksNewPolicies(t *testing.T) {
+	if RuleCatalogVersion != 2 || BuiltInRuleCatalog().Version != 2 {
+		t.Fatalf("built-in catalog version = constant %d, catalog %d, want 2 after ecosystem/agent rules", RuleCatalogVersion, BuiltInRuleCatalog().Version)
+	}
+}
+
 func TestRuleDirectoryMatchersSupportExactOSPaths(t *testing.T) {
 	rule := validFixtureRule()
 	rule.Match = RuleMatch{ExactPaths: []RulePath{{OS: "any", Path: "/tmp/reclaimit-cache"}}}

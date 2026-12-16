@@ -133,7 +133,7 @@ func TestRunRulesListJSONAndPlain(t *testing.T) {
 	}
 	stdout.Reset()
 	runRulesOK(t, []string{"rules", "list", "--rules-file", packPath}, &stdout, &stderr)
-	if !strings.Contains(stdout.String(), "custom-generated") || !strings.Contains(stdout.String(), "Rule catalog v1") {
+	if !strings.Contains(stdout.String(), "custom-generated") || !strings.Contains(stdout.String(), "Rule catalog v2") {
 		t.Fatalf("plain rule list omitted catalog or custom rule: %s", stdout.String())
 	}
 	if Run([]string{"rules", "list", "--rules-file", packPath + ".missing"}, &stdout, &stderr) == 0 || !strings.Contains(stderr.String(), packPath) {

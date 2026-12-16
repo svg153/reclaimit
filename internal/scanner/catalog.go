@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const RuleCatalogVersion = 1
+const RuleCatalogVersion = 2
 
 type RuleCatalog struct {
 	Version int    `json:"version"`
@@ -63,6 +63,7 @@ var ruleIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 var immutableRiskFloor = map[string]string{
 	"js-build": RiskReview, "generic-cache": RiskReview, "pipx-data": RiskReview,
 	"macos-trash": RiskReview, "pnpm-store": RiskReview, "vscode-vsix-cache": RiskReview,
+	"agent-plugin-cache": RiskReview, "agent-tool-cache": RiskReview,
 	"agent-worktrees": RiskOptIn, "agent-session-state": RiskOptIn,
 }
 
@@ -95,9 +96,11 @@ var builtInCatalogData = RuleCatalog{Version: RuleCatalogVersion, Rules: []Rule{
 	suffixRule("puppeteer-cache", "Puppeteer browsers", "Browser binaries downloaded by Puppeteer. Downloaded again on demand.", RiskLow, "high", "Puppeteer downloads browser binaries again on demand.", "Field evidence (2026-11-25), docs/field-evidence-2026-11-25.md.", ".cache/puppeteer"),
 	suffixRule("pre-commit-cache", "pre-commit cache", "pre-commit hook environments. Cloned and rebuilt automatically on the next hook run.", RiskLow, "medium", "pre-commit clones and rebuilds hook environments on demand.", "Field evidence (2026-11-25), docs/field-evidence-2026-11-25.md.", ".cache/pre-commit"),
 	suffixRule("pnpm-store", "pnpm store", "pnpm content-addressable store. node_modules directories may be hard-linked into it; prefer `pnpm store prune` over deleting the store.", RiskReview, "high", "Prefer `pnpm store prune` to reclaim unreferenced package content.", "Field evidence (2026-11-25), docs/field-evidence-2026-11-25.md.", ".local/share/pnpm/store", "Library/pnpm/store", "AppData/Local/pnpm/store"),
-	suffixRule("vscode-vsix-cache", "VS Code extension VSIX cache", "Downloaded extension packages cached by VS Code. Downloaded again from the marketplace when needed.", RiskReview, "high", "VS Code downloads extension packages again from the marketplace.", "Field evidence (2026-11-25), docs/field-evidence-2026-11-25.md.", "Code/CachedExtensionVSIXs", "Code - Insiders/CachedExtensionVSIXs", "Code - OSS/CachedExtensionVSIXs"),
-	suffixRule("agent-worktrees", "AI agent git worktrees", "Git worktrees created by AI coding agents. They may contain uncommitted work; enable explicitly and review before deleting.", RiskOptIn, "high", "Recreate only after verifying all work is pushed or preserved.", "Built-in ReclaimIt category catalog; explicitly opt-in due to user work risk.", ".copilot/copilot-worktrees", ".codex/worktrees"),
-	suffixRule("agent-session-state", "AI agent session state", "Conversation, plan, and artifact state kept by AI coding agents. It may include active sessions and history; enable explicitly and review before deleting.", RiskOptIn, "high", "Session state may not be reproducible; preserve or back it up before removal.", "Built-in ReclaimIt category catalog; explicitly opt-in due to user data risk.", ".copilot/session-state", ".codex/sessions"),
+	suffixRule("vscode-vsix-cache", "VS Code extension VSIX cache", "Downloaded extension packages cached by VS Code-family editors. Downloaded again from the marketplace when needed.", RiskReview, "high", "Editors download extension packages again from the marketplace.", "Field evidence (2026-11-25), docs/field-evidence-2026-11-25.md; pinned R05 path inventory in docs/poo-rule-catalog-research.md.", "Code/CachedExtensionVSIXs", "Code - Insiders/CachedExtensionVSIXs", "Code - OSS/CachedExtensionVSIXs", "Cursor/CachedExtensionVSIXs"),
+	suffixRule("agent-worktrees", "AI agent git worktrees", "Git worktrees created by AI coding agents. They may contain uncommitted work; use the read-only classify command and explicitly opt in before any cleanup.", RiskOptIn, "high", "Recreate only after the classifier and remote verification confirm all work is preserved.", "Built-in ReclaimIt category catalog; paths cross-checked against the pinned R05 inventory in docs/poo-rule-catalog-research.md; explicitly opt-in due to user work risk.", ".copilot/copilot-worktrees", ".codex/worktrees", ".claude/worktrees", ".cursor/worktrees", ".opencode/worktrees", ".local/share/opencode/worktree"),
+	suffixRule("agent-session-state", "AI agent session state", "Conversation, plan, and artifact state kept by AI coding agents. It may include active sessions, prompts, history, or user data; enable explicitly and review before any cleanup.", RiskOptIn, "high", "Session state may not be reproducible; preserve or back it up before removal.", "Built-in ReclaimIt category catalog; paths cross-checked against the pinned R05 inventory in docs/poo-rule-catalog-research.md; explicitly opt-in due to user data risk.", ".copilot/session-state", ".copilot/history-session-state", ".codex/sessions", ".codex/archived_sessions", ".claude/projects", ".claude/file-history", ".cursor/chats", ".cursor/projects", ".cursor/ai-tracking", ".local/share/opencode/storage", ".local/share/opencode/snapshot"),
+	suffixRule("agent-plugin-cache", "AI agent plugin caches", "Downloaded plugin payloads for Claude Code and Codex. They may contain user-installed plugin code and remain review-only.", RiskReview, "high", "Reinstall plugins through the owning agent after reviewing local configuration.", "Pinned R05 path inventory in docs/poo-rule-catalog-research.md; plugin payloads remain review-only.", ".claude/plugins/cache", ".codex/plugins/cache"),
+	suffixRule("agent-tool-cache", "AI agent tool caches", "Downloaded package and model metadata cache used by OpenCode and Codex; offline use may depend on cached data.", RiskReview, "high", "The owning agent may download cache data again; offline reuse can be lost.", "Pinned R05 path inventory in docs/poo-rule-catalog-research.md; agent cache remains review-only.", ".cache/opencode", ".codex/cache"),
 }}
 
 func dirRule(id, display, description, risk, cost, regeneration, provenance string, names ...string) Rule {

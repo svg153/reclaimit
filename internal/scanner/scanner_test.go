@@ -96,6 +96,36 @@ func TestAnalyzeFindsNarrowEcosystemArtifacts(t *testing.T) {
 	}
 }
 
+func TestAgentWorktreesAndSessionStateStayOptIn(t *testing.T) {
+	root := t.TempDir()
+	worktreePath := filepath.Join(root, ".claude", "worktrees")
+	sessionPath := filepath.Join(root, ".cursor", "chats")
+	mustWriteFile(t, filepath.Join(worktreePath, "repo", "uncommitted.txt"), "only copy")
+	mustWriteFile(t, filepath.Join(sessionPath, "conversation.json"), "private session")
+	options := AnalyzeOptions{
+		Root: root, GroupMode: "depth", GroupDepth: 1,
+		TopFiles: 10, TopGroups: 10, TopEntries: 10, MinCandidateSize: 1,
+	}
+	defaultReport, err := AnalyzeWithOptions("analyze", options, nil)
+	if err != nil {
+		t.Fatalf("default Analyze returned error: %v", err)
+	}
+	if len(defaultReport.Candidates) != 0 {
+		t.Fatalf("agent worktree/session data entered default candidates: %+v", defaultReport.Candidates)
+	}
+	options.IncludeCategories = []string{"agent-worktrees"}
+	optInReport, err := AnalyzeWithOptions("analyze", options, nil)
+	if err != nil {
+		t.Fatalf("opt-in Analyze returned error: %v", err)
+	}
+	if len(optInReport.Candidates) != 1 || optInReport.Candidates[0].CategoryKey != "agent-worktrees" || optInReport.Candidates[0].Path != worktreePath {
+		t.Fatalf("explicit worktree opt-in = %+v, want only %q", optInReport.Candidates, worktreePath)
+	}
+	if _, matched := MatchFileForCatalog(filepath.Join(root, ".local", "share", "opencode", "opencode.db"), BuiltInRuleCatalog()); matched {
+		t.Fatal("OpenCode session database must stay unmatched and protected")
+	}
+}
+
 func TestAnalyzeUsesExplicitUserRulePackWithSafeEvidence(t *testing.T) {
 	for _, test := range []struct {
 		name       string
