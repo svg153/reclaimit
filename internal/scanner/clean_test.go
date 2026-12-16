@@ -676,30 +676,66 @@ func TestCleanHistoryWriteFailuresPreserveCandidateData(t *testing.T) {
 			operations := defaultCleanOperations
 			if stage == "prepared" {
 				operations.mkdirTemp = func(parent, pattern string) (string, error) {
-					if err := os.RemoveAll(directory); err != nil { return "", err }
-					if err := os.WriteFile(directory, []byte("block"), 0o600); err != nil { return "", err }
+					if err := os.RemoveAll(directory); err != nil {
+						return "", err
+					}
+					if err := os.WriteFile(directory, []byte("block"), 0o600); err != nil {
+						return "", err
+					}
 					return os.MkdirTemp(parent, pattern)
 				}
-			} else {
+			} else if stage == "quarantined" {
 				operations.rename = func(oldPath, newPath string) error {
-					if err := os.Rename(oldPath, newPath); err != nil { return err }
-					if err := os.RemoveAll(directory); err != nil { return err }
+					if err := os.Rename(oldPath, newPath); err != nil {
+						return err
+					}
+					if err := os.RemoveAll(directory); err != nil {
+						return err
+					}
+					return os.WriteFile(directory, []byte("block"), 0o600)
+				}
+			} else {
+				operations.removeAll = func(quarantinePath string) error {
+					if err := os.RemoveAll(quarantinePath); err != nil {
+						return err
+					}
+					if err := os.RemoveAll(directory); err != nil {
+						return err
+					}
 					return os.WriteFile(directory, []byte("block"), 0o600)
 				}
 			}
 			result, err := cleanWithOperations(candidates, inactiveCleanOptions(CleanOptions{
 				Root: root, Catalog: catalog, HistoryDirectory: directory,
 			}), operations)
-			if err != nil || len(result.Issues) != 1 || result.Issues[0].Status != "failed" {
+			if err != nil || len(result.Issues) != 1 {
 				t.Fatalf("history failure result = %+v, %v", result, err)
 			}
 			if stage == "prepared" {
-				if _, err := os.Stat(path); err != nil { t.Fatalf("candidate was changed before history was durable: %v", err) }
+				if result.Issues[0].Status != "failed" {
+					t.Fatalf("prepared history failure = %+v", result.Issues[0])
+				}
+				if _, err := os.Stat(path); err != nil {
+					t.Fatalf("candidate was changed before history was durable: %v", err)
+				}
 				return
 			}
-			quarantine := result.Issues[0].QuarantinePath
-			if quarantine == "" { t.Fatal("quarantined data path was not reported") }
-			if _, err := os.Stat(quarantine); err != nil { t.Fatalf("quarantined data was not preserved: %v", err) }
+			if stage == "quarantined" {
+				quarantine := result.Issues[0].QuarantinePath
+				if result.Issues[0].Status != "failed" || quarantine == "" {
+					t.Fatalf("quarantined history failure = %+v", result.Issues[0])
+				}
+				if _, err := os.Stat(quarantine); err != nil {
+					t.Fatalf("quarantined data was not preserved: %v", err)
+				}
+				return
+			}
+			if result.DeletedCandidates != 1 || result.Issues[0].Status != "warning" {
+				t.Fatalf("deleted candidate history warning was not reported: %+v", result)
+			}
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("candidate should be deleted before history warning: %v", err)
+			}
 		})
 	}
 }
