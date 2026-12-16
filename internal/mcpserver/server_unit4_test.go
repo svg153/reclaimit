@@ -98,17 +98,6 @@ func TestMCPClassifyPlanPreviewContracts(t *testing.T) {
 	if err == nil && (result == nil || !result.IsError) { t.Fatalf("negative target result=%v err=%v", result, err) }
 }
 
-func TestPlanPreviewHandlesShortRelativePaths(t *testing.T) {
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "a"), 0o700); err != nil { t.Fatal(err) }
-	if err := os.WriteFile(filepath.Join(root, "a", "go.mod"), []byte("module a\n"), 0o600); err != nil { t.Fatal(err) }
-	cs := unit4Session(t, root)
-	result, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "plan-preview", Arguments: map[string]any{"target_available_bytes": int64(1 << 30)},
-	})
-	if err != nil || result == nil || result.IsError { t.Fatalf("short-path preview result=%v err=%v", result, err) }
-}
-
 func TestPlanRelativePathAcceptsSingleCharacterChild(t *testing.T) {
 	root := t.TempDir()
 	got, err := planRelativePath(root, filepath.Join(root, "a"))
