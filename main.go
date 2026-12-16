@@ -843,7 +843,7 @@ func runHistoryRestore(cfg cli.Options, stdout, stderr io.Writer) int {
 	if err != nil {
 		return historyError(stderr, cfg.Anonymous, err)
 	}
-	err = restoreHistoryItem(history.Store{Directory: directory}, cfg.HistoryID, cfg.HistoryItemID, cfg.HistoryDestination)
+	err = restoreHistoryItem(history.Store{Directory: directory}, cfg.HistoryID, cfg.HistoryItemID, cfg.Destination)
 	if err != nil {
 		return historyError(stderr, cfg.Anonymous, err)
 	}
@@ -853,7 +853,7 @@ func runHistoryRestore(cfg cli.Options, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	if err := writef(stdout, "Restored item %s to %s.\n", cfg.HistoryItemID, cfg.HistoryDestination); err != nil {
+	if err := writef(stdout, "Restored item %s to %s.\n", cfg.HistoryItemID, cfg.Destination); err != nil {
 		return exitf(stderr, "error: writing cleanup history result\n")
 	}
 	return 0
