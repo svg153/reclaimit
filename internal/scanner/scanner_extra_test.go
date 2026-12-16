@@ -309,3 +309,41 @@ func TestAnalyzeFindsMacOSCandidates(t *testing.T) {
 		t.Error("expected to find .Trashes directory as candidate")
 	}
 }
+
+func TestAnalyzeGenericArtifactNamesRequireProjectEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		project   bool
+		wantFound bool
+		category  string
+		artifact  string
+	}{
+		{name: "cargo target outside project", artifact: "target"},
+		{name: "cargo target in project", project: true, wantFound: true, category: "rust-target", artifact: "target"},
+		{name: "generic build outside project", artifact: "build"},
+		{name: "generic dist outside project", artifact: "dist"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			artifact := filepath.Join(root, tc.artifact)
+			mustMkdir(t, artifact)
+			mustWriteFile(t, filepath.Join(artifact, "artifact.bin"), strings.Repeat("x", 128))
+			if tc.project {
+				mustWriteFile(t, filepath.Join(root, "Cargo.toml"), "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n")
+			}
+			report, err := AnalyzeWithOptions("analyze", analyzeConfig(root), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, candidate := range report.Candidates {
+				if candidate.Path == artifact && (tc.category == "" || candidate.CategoryKey == tc.category) {
+					found = true
+				}
+			}
+			if found != tc.wantFound {
+				t.Fatalf("candidate found = %v, want %v", found, tc.wantFound)
+			}
+		})
+	}
+}
