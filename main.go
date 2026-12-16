@@ -600,11 +600,11 @@ type anonymousHistoryItem struct {
 }
 
 type anonymousHistoryOperation struct {
-	ID        string                `json:"id"`
-	PlanID    string                `json:"plan_id,omitempty"`
-	StartedAt time.Time             `json:"started_at"`
-	UpdatedAt time.Time             `json:"updated_at"`
-	Status    string                `json:"status"`
+	ID        string                 `json:"id"`
+	PlanID    string                 `json:"plan_id,omitempty"`
+	StartedAt time.Time              `json:"started_at"`
+	UpdatedAt time.Time              `json:"updated_at"`
+	Status    string                 `json:"status"`
 	Items     []anonymousHistoryItem `json:"items"`
 }
 

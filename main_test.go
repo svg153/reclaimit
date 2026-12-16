@@ -55,9 +55,13 @@ func TestRunHistoryListAndShowPrivacy(t *testing.T) {
 	}
 	operation.Status = history.StatusInterrupted
 	operation.Items = []history.Item{{
-		ID: "item-1", Path: filepath.Join(root, "cache"),
+		ID:   "item-1",
+		Path: filepath.Join(root, "cache"),
 		QuarantinePath: filepath.Join(root, ".reclaimit-quarantine", "candidate"),
-		Status: history.StatusQuarantined, Bytes: 42, Measured: true, Error: "private diagnostic",
+		Status:         history.StatusQuarantined,
+		Bytes:          42,
+		Measured:       true,
+		Error:          "private diagnostic",
 	}}
 	if err := (history.Store{Directory: historyDirectory}).Save(operation); err != nil {
 		t.Fatal(err)
@@ -1628,9 +1632,12 @@ func TestRunHistoryPlainOutputAndWriterFailures(t *testing.T) {
 	}
 	operation.Status = history.StatusComplete
 	operation.Items = []history.Item{{
-		ID: "item-2", Path: filepath.Join(root, "cache"),
+		ID:             "item-2",
+		Path:           filepath.Join(root, "cache"),
 		QuarantinePath: filepath.Join(root, ".quarantine", "cache"),
-		Status: history.StatusDeleted, Bytes: 24, Measured: true,
+		Status:         history.StatusDeleted,
+		Bytes:          24,
+		Measured:       true,
 	}}
 	directory, err := history.DefaultDirectory()
 	if err != nil {

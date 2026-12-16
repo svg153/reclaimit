@@ -605,10 +605,12 @@ func TestParseConfigClassifyCommand(t *testing.T) {
 	}
 }
 
-
 func TestParseHistoryCommandsAndHelp(t *testing.T) {
 	tests := []struct {
-		name, args, command, topic string
+		name      string
+		args      string
+		command   string
+		topic     string
 		wantError bool
 	}{
 		{"list", "history list", "history-list", "", false},
