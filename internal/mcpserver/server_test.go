@@ -136,7 +136,7 @@ func TestServerProtocolOverviewAndListTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list tools: %v", err)
 	}
-	var names []string
+	names := make([]string, 0, len(tools.Tools))
 	for _, tool := range tools.Tools {
 		names = append(names, tool.Name)
 	}
@@ -245,7 +245,6 @@ func TestScanBudgetErrorIsSafeAndReturnsNoReport(t *testing.T) {
 		t.Fatalf("budget error returned partial report: %+v", report)
 	}
 }
-
 
 func TestListFromReportRejectsUnsafeAndOversizedPaths(t *testing.T) {
 	root := t.TempDir()
