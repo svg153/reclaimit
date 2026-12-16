@@ -136,7 +136,9 @@ func Classify(ctx context.Context, opts Options) (Report, error) {
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
 	}
-	if budget.exceeded { return Report{}, ErrTraversalBudgetExceeded }
+	if budget.exceeded {
+		return Report{}, ErrTraversalBudgetExceeded
+	}
 
 	sort.Slice(classified, func(i, j int) bool { return classified[i].Path < classified[j].Path })
 	return Report{Root: opts.Root, Entries: classified, Summaries: summarize(classified)}, nil
