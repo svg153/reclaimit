@@ -39,16 +39,6 @@ func TestServerProtocolBootstrapRejectsUnknownTools(t *testing.T) {
 	if err := os.WriteFile(fixture, []byte("synthetic"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	deep := root
-	for i := 0; i < 21; i++ {
-		deep = filepath.Join(deep, "depth")
-	}
-	if err := os.MkdirAll(deep, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(deep, "leaf.bin"), []byte("depth"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	server, err := NewServer(root)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
@@ -89,7 +79,6 @@ func TestServerProtocolBootstrapRejectsUnknownTools(t *testing.T) {
 	}
 }
 
-
 func TestServerProtocolOverviewAndListTools(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte("{}"), 0o600); err != nil {
@@ -100,6 +89,16 @@ func TestServerProtocolOverviewAndListTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(fixture, []byte("synthetic"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deep := root
+	for i := 0; i < 21; i++ {
+		deep = filepath.Join(deep, "depth")
+	}
+	if err := os.MkdirAll(deep, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(deep, "leaf.bin"), []byte("depth"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	server, err := NewServer(root)
@@ -243,7 +242,7 @@ func TestScanBudgetErrorIsSafeAndReturnsNoReport(t *testing.T) {
 
 func TestResponseSizeIsBounded(t *testing.T) {
 	large := listOutput{Items: []listItem{{Path: strings.Repeat("x", maxStructuredBytes)}}}
-	if err := checkResponseSize(large); err == nil || strings.Contains(err.Error(), "x") {
+	if err := checkResponseSize(large); err == nil || strings.Contains(err.Error(), strings.Repeat("x", 32)) {
 		t.Fatalf("oversized response error = %v, want generic refusal", err)
 	}
 }
