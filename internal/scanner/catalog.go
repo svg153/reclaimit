@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 )
 
@@ -252,12 +251,4 @@ func ruleByID(catalog RuleCatalog, id string) (Rule, bool) {
 		}
 	}
 	return Rule{}, false
-}
-
-func builtInRuleByID(id string) (Rule, bool) {
-	return ruleByID(builtInCatalogData, id)
-}
-
-func pathMatchesOS(ruleOS string) bool {
-	return ruleOS == "any" || ruleOS == runtime.GOOS
 }
