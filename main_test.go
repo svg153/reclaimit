@@ -1764,11 +1764,30 @@ func TestRunHistoryRestoreMovesSelectedQuarantine(t *testing.T) {
 }
 
 func TestRunHistoryRestoreRejectsUnsafeDestinations(t *testing.T) {
-	for _, kind := range []string{"existing", "outside", "symlink"} {
+	for _, kind := range []string{"existing", "outside", "symlink", "relative", "missing-item", "missing-operation", "missing-source", "missing-root"} {
 		t.Run(kind, func(t *testing.T) {
 			operation, source := newHistoryRestoreFixture(t)
 			destination := filepath.Join(operation.Root, "target")
+			itemID, operationID := "item-restore", operation.ID
 			switch kind {
+			case "relative":
+				destination = "relative-target"
+			case "missing-item":
+				itemID = "missing"
+			case "missing-operation":
+				operationID = "missing"
+			case "missing-source":
+				operation.Items[0].QuarantinePath = filepath.Join(operation.Root, ".quarantine", "missing")
+				directory, _ := history.DefaultDirectory()
+				if err := (history.Store{Directory: directory}).Save(operation); err != nil {
+					t.Fatal(err)
+				}
+			case "missing-root":
+				operation.Root = filepath.Join(operation.Root, "gone")
+				directory, _ := history.DefaultDirectory()
+				if err := (history.Store{Directory: directory}).Save(operation); err != nil {
+					t.Fatal(err)
+				}
 			case "existing":
 				if err := os.Mkdir(destination, 0o700); err != nil {
 					t.Fatal(err)
@@ -1785,7 +1804,7 @@ func TestRunHistoryRestoreRejectsUnsafeDestinations(t *testing.T) {
 				}
 				destination = filepath.Join(link, "target")
 			}
-			args := []string{"history", "restore", "--id", operation.ID, "--item-id", "item-restore", "--destination", destination}
+			args := []string{"history", "restore", "--id", operationID, "--item-id", itemID, "--destination", destination}
 			if code := Run(args, io.Discard, io.Discard); code == 0 {
 				t.Fatal("unsafe restore destination unexpectedly succeeded")
 			}
