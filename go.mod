@@ -2,8 +2,9 @@ module github.com/svg153/reclaimit
 
 go 1.25.12
 
-require (
+	require (
 	github.com/gdamore/tcell/v2 v2.13.10
+	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/rivo/tview v0.42.0
 )
 
