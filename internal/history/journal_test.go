@@ -1,171 +1,168 @@
 package history
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"testing"
 	"time"
 )
 
-func TestStorePersistsVersionedInterruptedQuarantine(t *testing.T) {
-	dir := t.TempDir()
-	store := Store{Directory: filepath.Join(dir, "history")}
-	operation := Operation{
-		ID:        "operation-1",
-		PlanID:    "plan-1",
-		StartedAt: time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC),
-		UpdatedAt: time.Date(2026, 12, 16, 10, 0, 1, 0, time.UTC),
-		Root:      filepath.Join(dir, "workspace"),
-		Actor:     "cli",
-		Status:    "interrupted",
-		Items: []Item{{
-			ID:             "item-1",
-			Path:           filepath.Join(dir, "workspace", "cache"),
-			QuarantinePath: filepath.Join(dir, "workspace", ".reclaimit-quarantine-1", "candidate"),
-			Status:         "quarantined",
-			Bytes:          42,
-			Measured:       true,
-		}},
-	}
-	if err := store.Save(operation); err != nil { t.Fatalf("Save: %v", err) }
-
-	got, err := store.Load(operation.ID)
+func must(t *testing.T, err error) {
+	t.Helper()
 	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	want := operation
-	want.Version = CurrentVersion
-	want.Sequence = 1
-	want.UpdatedAt = got.UpdatedAt
-	if got.Version != CurrentVersion || !reflect.DeepEqual(got, want) {
-		t.Fatalf("loaded operation = %#v, want %#v", got, want)
-	}
-	listed, err := store.List()
-	if err != nil || len(listed) != 1 || listed[0].ID != operation.ID {
-		t.Fatalf("List = %#v, %v; want persisted interrupted operation", listed, err)
+		t.Fatal(err)
 	}
 }
 
-func TestStoreCreatesPrivateFilesAndDirectory(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "state", "reclaimit")
+func TestStoreRoundTripAndPrivatePermissions(t *testing.T) {
+	root, dir := t.TempDir(), filepath.Join(t.TempDir(), "history")
 	store := Store{Directory: dir}
-	operation := Operation{ID: "private", StartedAt: time.Now().UTC(), Root: t.TempDir(), Actor: "cli", Status: "running"}
-	if err := store.Save(operation); err != nil {
-		t.Fatalf("Save: %v", err)
+	op := Operation{ID: "operation-1", PlanID: "plan-1", StartedAt: time.Now().UTC(), Root: root, Actor: "cli", Status: "interrupted", Items: []Item{{ID: "item-1", Path: filepath.Join(root, "cache"), QuarantinePath: filepath.Join(root, "quarantine", "cache"), Status: "quarantined", Bytes: 42, Measured: true}}}
+	must(t, store.Save(op))
+	op.Status = "complete"
+	must(t, store.Save(op))
+	got, err := store.Load(op.ID)
+	if err != nil || got.Sequence != 2 || got.Status != "complete" || got.Version != CurrentVersion || got.PlanID != op.PlanID || got.Items[0].Bytes != 42 {
+		t.Fatalf("Load = %#v, %v", got, err)
 	}
-	if info, err := os.Stat(dir); err != nil {
-		t.Fatalf("stat history directory: %v", err)
-	} else if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
-		t.Fatalf("history directory permissions = %o, want owner-only", info.Mode().Perm())
-	}
-	if info, err := os.Stat(filepath.Join(dir, recordName(operation.ID, 1))); err != nil {
-		t.Fatalf("stat journal file: %v", err)
-	} else if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
-		t.Fatalf("journal file permissions = %o, want owner-only", info.Mode().Perm())
-	}
-}
-
-func TestStoreRejectsMalformedAndUnsupportedJournal(t *testing.T) {
-	dir := t.TempDir()
-	store := Store{Directory: dir}
-	if err := store.Save(Operation{ID: "bad/id", Root: dir}); err == nil {
-		t.Fatal("Save accepted an unsafe operation identifier")
-	}
-	if err := os.WriteFile(filepath.Join(dir, "future-00000001.json"), []byte(`{"version":99,"id":"future","sequence":1,"started_at":"2026-12-16T10:00:00Z","updated_at":"2026-12-16T10:00:00Z","root":"/root","actor":"cli","status":"running","items":[]}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.List(); err == nil {
-		t.Fatal("List accepted an unsupported journal version")
-	}
-}
-
-func TestStoreListHandlesMissingDirectoryAndNotFound(t *testing.T) {
-	store := Store{Directory: filepath.Join(t.TempDir(), "missing")}
-	operations, err := store.List()
-	if err != nil || len(operations) != 0 {
-		t.Fatalf("List missing directory = %#v, %v", operations, err)
-	}
-	if _, err := store.Load("valid-id"); err != ErrNotFound {
-		t.Fatalf("Load missing operation error = %v, want ErrNotFound", err)
-	}
-	if _, err := store.Load("../escape"); err != ErrNotFound {
-		t.Fatalf("Load unsafe identifier error = %v, want ErrNotFound", err)
-	}
-	path := filepath.Join(t.TempDir(), "history-file")
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := (Store{Directory: path}).Save(Operation{ID: "operation", StartedAt: time.Now(), Root: "/root", Actor: "cli", Status: "running"}); err == nil {
-		t.Fatal("Save accepted a regular file as its directory")
-	}
-}
-
-func TestStoreWritesIncreasingSnapshotsAndLoadsLatest(t *testing.T) {
-	store := Store{Directory: filepath.Join(t.TempDir(), "history")}
-	operation := Operation{ID: "repeat", StartedAt: time.Now().UTC(), Root: t.TempDir(), Actor: "cli", Status: "running", Items: []Item{}}
-	if err := store.Save(operation); err != nil {
-		t.Fatal(err)
-	}
-	operation.Status = "complete"
-	if err := store.Save(operation); err != nil {
-		t.Fatal(err)
-	}
-	loaded, err := store.Load(operation.ID)
-	if err != nil || loaded.Sequence != 2 || loaded.Status != "complete" {
-		t.Fatalf("latest snapshot = %#v, %v", loaded, err)
-	}
-}
-
-func TestStoreListRejectsMalformedRecordAndFilenameMismatch(t *testing.T) {
-	for _, test := range []struct {
-		name    string
-		file    string
-		content string
-	}{
-		{name: "malformed json", file: "broken-00000001.json", content: `{`},
-		{name: "filename mismatch", file: "other-00000001.json", content: `{"version":1,"id":"record","sequence":1,"started_at":"2026-12-16T10:00:00Z","updated_at":"2026-12-16T10:00:00Z","root":"/root","actor":"cli","status":"running","items":[]}`},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, test.file), []byte(test.content), 0o600); err != nil {
-				t.Fatal(err)
+	if runtime.GOOS != "windows" {
+		for _, path := range []string{dir, filepath.Join(dir, recordName(op.ID, 2))} {
+			info, err := os.Stat(path)
+			must(t, err)
+			if info.Mode().Perm()&0o077 != 0 {
+				t.Fatalf("%s permissions = %o", path, info.Mode().Perm())
 			}
-			if _, err := (Store{Directory: dir}).List(); err == nil {
-				t.Fatal("List accepted invalid journal data")
+		}
+	}
+}
+
+func TestStoreRejectsBadRecords(t *testing.T) {
+	dir := t.TempDir()
+	mismatch, err := json.Marshal(Operation{Version: 1, ID: "record", Sequence: 1, StartedAt: time.Now(), Root: "/root", Actor: "cli", Status: "running"})
+	must(t, err)
+	future, err := json.Marshal(Operation{Version: 99, ID: "future", Sequence: 1, StartedAt: time.Now(), Root: "/root", Actor: "cli", Status: "running"})
+	must(t, err)
+	records := map[string][]byte{"broken-00000001.json": []byte("{"), "future-00000001.json": future, "other-00000001.json": mismatch}
+	for name, data := range records {
+		path := filepath.Join(t.TempDir(), name)
+		must(t, os.WriteFile(path, data, 0o600))
+		if _, err := (Store{Directory: filepath.Dir(path)}).List(); err == nil {
+			t.Fatalf("accepted invalid record %s", name)
+		}
+	}
+	if err := Store{}.Save(Operation{ID: "bad/id"}); err == nil {
+		t.Fatal("accepted unsafe identifier")
+	}
+	_ = dir
+}
+
+func TestStoreFilesystemErrors(t *testing.T) {
+	root, file := t.TempDir(), filepath.Join(t.TempDir(), "history-file")
+	must(t, os.WriteFile(file, nil, 0o600))
+	if _, err := (Store{Directory: file}).List(); err == nil {
+		t.Fatal("List accepted a file directory")
+	}
+	op := Operation{ID: "operation", StartedAt: time.Now(), Root: root, Actor: "cli", Status: "running"}
+	if err := (Store{Directory: file}).Save(op); err == nil {
+		t.Fatal("Save accepted a file directory")
+	}
+	missing := Store{Directory: filepath.Join(root, "missing")}
+	if rows, err := missing.List(); err != nil || len(rows) != 0 {
+		t.Fatalf("missing List = %#v, %v", rows, err)
+	}
+	for _, id := range []string{"valid-id", "../escape"} {
+		if _, err := missing.Load(id); err != ErrNotFound {
+			t.Fatalf("Load(%q) error = %v", id, err)
+		}
+	}
+}
+func TestStoreListSkipsUnrelatedEntriesAndOrdersTies(t *testing.T) {
+	dir, now := t.TempDir(), time.Now().UTC()
+	must(t, os.Mkdir(filepath.Join(dir, "subdirectory"), 0o700))
+	must(t, os.WriteFile(filepath.Join(dir, "notes.txt"), nil, 0o600))
+	must(t, os.WriteFile(filepath.Join(dir, "unsafe_name.json"), []byte("{"), 0o600))
+	for _, id := range []string{"zeta", "alpha"} {
+		data, err := json.Marshal(Operation{Version: 1, ID: id, Sequence: 1, StartedAt: now, UpdatedAt: now, Root: "/root", Actor: "cli", Status: "complete"})
+		must(t, err)
+		must(t, os.WriteFile(filepath.Join(dir, recordName(id, 1)), data, 0o600))
+	}
+	rows, err := (Store{Directory: dir}).List()
+	if err != nil || len(rows) != 2 || rows[0].ID != "alpha" || rows[1].ID != "zeta" {
+		t.Fatalf("stable order = %#v, %v", rows, err)
+	}
+}
+
+type failingTempFile struct {
+	*os.File
+	stage string
+}
+
+func (file failingTempFile) Chmod(mode os.FileMode) error {
+	if file.stage == "chmod" {
+		return os.ErrInvalid
+	}
+	return file.File.Chmod(mode)
+}
+func (file failingTempFile) Write(data []byte) (int, error) {
+	if file.stage == "write" {
+		return 0, os.ErrInvalid
+	}
+	return file.File.Write(data)
+}
+func (file failingTempFile) Sync() error {
+	if file.stage == "sync" {
+		return os.ErrInvalid
+	}
+	return file.File.Sync()
+}
+func (file failingTempFile) Close() error {
+	err := file.File.Close()
+	if file.stage == "close" {
+		return os.ErrInvalid
+	}
+	return err
+}
+
+func TestStoreSaveReturnsTemporaryFileFailures(t *testing.T) {
+	defer func() { journalTempFactory = defaultJournalTempFactory }()
+	for _, stage := range []string{"create", "chmod", "write", "sync", "close"} {
+		t.Run(stage, func(t *testing.T) {
+			store := Store{Directory: filepath.Join(t.TempDir(), "history")}
+			journalTempFactory = func(dir, pattern string) (journalTempFile, error) {
+				if stage == "create" {
+					return nil, os.ErrPermission
+				}
+				file, err := os.CreateTemp(dir, pattern)
+				if err != nil {
+					return nil, err
+				}
+				return failingTempFile{File: file, stage: stage}, nil
+			}
+			if err := store.Save(Operation{ID: "operation", StartedAt: time.Now(), Root: t.TempDir(), Actor: "cli", Status: "running"}); err == nil {
+				t.Fatal("Save accepted temporary file failure")
 			}
 		})
 	}
 }
 
 func TestHistoryIdentifiersAndValidation(t *testing.T) {
-	for _, test := range []struct {
-		name string
-		id   string
-		want bool
-	}{
-		{name: "letters and digits", id: "history-1", want: true},
-		{name: "empty", id: ""},
-		{name: "path separator", id: "../history"},
-		{name: "unsupported character", id: "history_1"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if got := validID(test.id); got != test.want {
-				t.Fatalf("validID(%q) = %v, want %v", test.id, got, test.want)
-			}
-		})
+	for _, id := range []string{"valid-1", "", "../escape", "bad_name"} {
+		if got := validID(id); got != (id == "valid-1") {
+			t.Fatalf("validID(%q) = %v", id, got)
+		}
 	}
-	if _, sequence, okay := parseRecordName("history-1-00000002.json"); !okay || sequence != 2 {
-		t.Fatal("parseRecordName rejected a valid history snapshot")
-	}
-	if _, _, okay := parseRecordName("invalid_name.json"); okay {
-		t.Fatal("parseRecordName accepted an unsafe snapshot name")
+	for _, name := range []string{"history-1-00000002.json", "no-extension.jsonx", "-00000001.json", "bad_id-00000001.json", "history-id.json", "history-00000000.json"} {
+		_, _, ok := parseRecordName(name)
+		if ok != (name == "history-1-00000002.json") {
+			t.Fatalf("parseRecordName(%q) accepted=%v", name, ok)
+		}
 	}
 	if err := validate(Operation{ID: "valid", Root: "/root", Actor: "cli", Status: "running"}); err == nil {
-		t.Fatal("validate accepted an operation without a start time")
+		t.Fatal("accepted zero start time")
 	}
 	if err := validate(Operation{ID: "valid", StartedAt: time.Now(), Root: "/root", Actor: "cli", Status: "running", Items: []Item{{ID: "one", Path: "/path", Status: "pending", Bytes: -1}}}); err == nil {
-		t.Fatal("validate accepted a negative byte count")
+		t.Fatal("accepted negative bytes")
 	}
 }

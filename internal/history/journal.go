@@ -41,7 +41,19 @@ type Item struct {
 	Error          string `json:"error,omitempty"`
 }
 
+type journalTempFile interface {
+	Name() string
+	Chmod(os.FileMode) error
+	Write([]byte) (int, error)
+	Sync() error
+	Close() error
+}
+
 type Store struct{ Directory string }
+
+var defaultJournalTempFactory = func(directory, pattern string) (journalTempFile, error) { return os.CreateTemp(directory, pattern) }
+
+var journalTempFactory = defaultJournalTempFactory
 
 func (store Store) Save(operation Operation) error {
 	if err := validate(operation); err != nil {
@@ -65,7 +77,7 @@ func (store Store) Save(operation Operation) error {
 		return fmt.Errorf("encode cleanup history: %w", err)
 	}
 	name := recordName(operation.ID, sequence)
-	temp, err := os.CreateTemp(store.Directory, ".history-*.tmp")
+	temp, err := journalTempFactory(store.Directory, ".history-*.tmp")
 	if err != nil {
 		return fmt.Errorf("create cleanup history record: %w", err)
 	}
