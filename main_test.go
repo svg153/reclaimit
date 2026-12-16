@@ -1801,3 +1801,33 @@ func TestRunHistoryRestoreRejectsUnsafeDestinations(t *testing.T) {
 		})
 	}
 }
+
+func TestHistoryRestoreAnonymousOutputAndWriterFailure(t *testing.T) {
+	operation, _ := newHistoryRestoreFixture(t)
+	destination := filepath.Join(operation.Root, "anonymous-copy")
+	args := []string{"history", "restore", "--id", operation.ID, "--item-id", "item-restore", "--destination", destination, "--anonymous"}
+	var stdout, stderr bytes.Buffer
+	if code := Run(args, &stdout, &stderr); code != 0 ||
+		strings.Contains(stdout.String(), operation.Root) || strings.Contains(stdout.String(), "item-restore") {
+		t.Fatalf("anonymous restore code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+
+	operation, _ = newHistoryRestoreFixture(t)
+	destination = filepath.Join(operation.Root, "writer-copy")
+	args = []string{"history", "restore", "--id", operation.ID, "--item-id", "item-restore", "--destination", destination}
+	if code := Run(args, failingWriter{}, &stderr); code != 1 {
+		t.Fatalf("restore writer failure code=%d", code)
+	}
+}
+
+func TestRunHistoryRestoreAnonymousErrorsHidePaths(t *testing.T) {
+	operation, _ := newHistoryRestoreFixture(t)
+	outside := filepath.Join(t.TempDir(), "outside")
+	args := []string{"history", "restore", "--id", operation.ID, "--item-id", "missing", "--destination", outside, "--anonymous"}
+	var stderr bytes.Buffer
+	if code := Run(args, io.Discard, &stderr); code != 1 ||
+		stderr.String() != "error: cleanup history unavailable\n" ||
+		strings.Contains(stderr.String(), operation.Root) {
+		t.Fatalf("anonymous restore error code=%d err=%q", code, stderr.String())
+	}
+}

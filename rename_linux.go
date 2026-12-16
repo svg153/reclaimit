@@ -1,11 +1,11 @@
-//go:build darwin
+//go:build linux
 
-package history
+package reclaimit
 
 import "golang.org/x/sys/unix"
 
 func renameNoReplace(source, destination string) error {
-	return unix.RenameatxNp(unix.AT_FDCWD, source, unix.AT_FDCWD, destination, unix.RENAME_EXCL)
+	return unix.Renameat2(unix.AT_FDCWD, source, unix.AT_FDCWD, destination, unix.RENAME_NOREPLACE)
 }
 
 func historyReparsePoint(string) bool {

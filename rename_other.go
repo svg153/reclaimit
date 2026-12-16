@@ -1,11 +1,11 @@
 //go:build !linux && !darwin && !windows
 
-package history
+package reclaimit
 
-import "errors"
+import "fmt"
 
 func renameNoReplace(string, string) error {
-	return errors.New("safe restore is unsupported on this platform")
+	return fmt.Errorf("safe restore is unsupported on this platform")
 }
 
 func historyReparsePoint(string) bool {

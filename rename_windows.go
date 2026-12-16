@@ -1,6 +1,6 @@
 //go:build windows
 
-package history
+package reclaimit
 
 import "golang.org/x/sys/windows"
 
