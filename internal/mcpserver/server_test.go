@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -71,5 +72,39 @@ func TestServerProtocolOverview(t *testing.T) {
 	data, err := os.ReadFile(fixture)
 	if err != nil || string(data) != "synthetic" {
 		t.Fatalf("tool changed fixture: contents=%q error=%v", data, err)
+	}
+}
+
+func TestScanOverviewErrorsAreRedacted(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := scanOverview(ctx, t.TempDir()); err == nil || err.Error() != "request canceled" {
+		t.Fatalf("canceled scan error = %v, want redacted cancellation", err)
+	}
+
+	root := filepath.Join(t.TempDir(), "missing")
+	if _, err := scanOverview(context.Background(), root); err == nil ||
+		err.Error() != "overview scan failed" || strings.Contains(err.Error(), root) {
+		t.Fatalf("invalid-root scan error = %v, want redacted failure", err)
+	}
+}
+
+func TestOverviewFromReportCapsCategoryDetails(t *testing.T) {
+	summaries := make([]scanner.CategorySummary, maxCategories+2)
+	for i := range summaries {
+		summaries[i] = scanner.CategorySummary{CategoryKey: fmt.Sprintf("category-%02d", i), Bytes: int64(i), Count: i}
+	}
+	output := overviewFromReport(scanner.Report{
+		SelectedCandidates:        []scanner.Candidate{{}, {}},
+		SelectedBytes:             42,
+		AvailableBytes:            84,
+		SelectedCategorySummaries: summaries,
+	})
+	if output.SelectedCandidates != 2 || output.SelectedBytes != 42 || output.AvailableBytes != 84 ||
+		len(output.Categories) != maxCategories || !output.CategoriesTruncated {
+		t.Fatalf("overview = %+v", output)
+	}
+	if output.Categories[0].Key != "category-00" || output.Categories[len(output.Categories)-1].Key != "category-31" {
+		t.Fatalf("categories were not bounded in order: %+v", output.Categories)
 	}
 }
