@@ -1,7 +1,10 @@
 package history
 
 import (
+	"crypto/rand"
 	"encoding/json"
+	"errors"
+	"strings"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -165,6 +168,19 @@ func TestStorePruneRejectsNonDirectory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history")
 	if err := os.WriteFile(path, []byte("block"), 0o600); err != nil { t.Fatal(err) }
 	if err := (Store{Directory: path}).prune(); err == nil { t.Fatal("prune accepted a regular file") }
+}
+
+type failingRandomReader struct{}
+func (failingRandomReader) Read([]byte) (int, error) { return 0, errors.New("random source unavailable") }
+
+func TestNewOperationReportsIdentifierFailure(t *testing.T) {
+	original := rand.Reader
+	rand.Reader = failingRandomReader{}
+	t.Cleanup(func() { rand.Reader = original })
+	_, err := NewOperation("/root", "plan", "cli", time.Now())
+	if err == nil || !strings.Contains(err.Error(), "create history identifier") {
+		t.Fatalf("NewOperation error = %v", err)
+	}
 }
 
 func TestDefaultDirectoryRejectsRelativeConfigPath(t *testing.T) {
