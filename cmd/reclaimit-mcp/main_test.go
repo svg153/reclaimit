@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,7 +35,7 @@ func TestRunRejectsInvalidArgumentsAndRoots(t *testing.T) {
 func TestRunStopsCleanlyWhenInputCloses(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := run([]string{"--root", t.TempDir()}, strings.NewReader(""), &stdout, &stderr)
-	if code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "mcp server stopped") {
+	if code != 0 || stdout.Len() != 0 || stderr.Len() != 0 {
 		t.Fatalf("run code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 }
@@ -59,5 +60,15 @@ func TestRunReturnsWhenServerStopsCleanly(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"--root", t.TempDir()}, strings.NewReader(""), &stdout, &stderr); code != 0 {
 		t.Fatalf("run code=%d stderr=%q, want clean return", code, stderr.String())
+	}
+}
+
+func TestRunReportsServerError(t *testing.T) {
+	oldServe := serveMCP
+	defer func() { serveMCP = oldServe }()
+	serveMCP = func(context.Context, *mcp.Server, mcp.Transport) error { return errors.New("synthetic") }
+	var stderr bytes.Buffer
+	if code := run([]string{"--root", t.TempDir()}, strings.NewReader(""), &bytes.Buffer{}, &stderr); code != 1 || !strings.Contains(stderr.String(), "mcp server stopped") {
+		t.Fatalf("run code=%d stderr=%q", code, stderr.String())
 	}
 }
