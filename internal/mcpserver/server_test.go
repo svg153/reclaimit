@@ -9,9 +9,19 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func TestNewServerRequiresExplicitRoot(t *testing.T) {
-	if _, err := NewServer(""); err == nil {
-		t.Fatal("NewServer accepted an empty root")
+func TestNewServerRejectsInvalidRoots(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(file, []byte("synthetic"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, root := range map[string]string{
+		"empty": "", "missing": filepath.Join(t.TempDir(), "missing"), "file": file,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := NewServer(root); err == nil {
+				t.Fatalf("NewServer(%q) succeeded; want invalid-root error", root)
+			}
+		})
 	}
 }
 
