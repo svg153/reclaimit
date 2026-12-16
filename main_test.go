@@ -1611,7 +1611,6 @@ func TestRun_ClassifyWritesOutputFile(t *testing.T) {
 	}
 }
 
-
 func TestRunHistoryPlainOutputAndWriterFailures(t *testing.T) {
 	configRoot := t.TempDir()
 	if runtime.GOOS == "windows" {
