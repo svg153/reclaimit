@@ -1,6 +1,9 @@
+// Package history stores private, local cleanup operation records.
 package history
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +16,20 @@ import (
 	"time"
 )
 
-const CurrentVersion = 1
+const (
+	CurrentVersion = 1
+	MaxRecords     = 1000
+
+	StatusRunning     = "running"
+	StatusInterrupted = "interrupted"
+	StatusComplete    = "complete"
+	StatusFailed      = "failed"
+	StatusPending     = "pending"
+	StatusPrepared    = "prepared"
+	StatusQuarantined = "quarantined"
+	StatusDeleted     = "deleted"
+	StatusSkipped     = "skipped"
+)
 
 var ErrNotFound = errors.New("cleanup history record not found")
 
@@ -51,8 +67,39 @@ type journalTempFile interface {
 
 type Store struct{ Directory string }
 
-var defaultJournalTempFactory = func(directory, pattern string) (journalTempFile, error) { return os.CreateTemp(directory, pattern) }
+var defaultJournalTempFactory = func(directory, pattern string) (journalTempFile, error) {
+	return os.CreateTemp(directory, pattern)
+}
 var journalTempFactory = defaultJournalTempFactory
+
+func DefaultDirectory() (string, error) {
+	config, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve user configuration directory: %w", err)
+	}
+	if strings.TrimSpace(config) == "" {
+		return "", errors.New("user configuration directory is empty")
+	}
+	return filepath.Join(config, "reclaimit", "history"), nil
+}
+
+func NewOperation(root, planID, actor string, now time.Time) (Operation, error) {
+	if strings.TrimSpace(root) == "" {
+		return Operation{}, errors.New("history root must not be empty")
+	}
+	if strings.TrimSpace(actor) == "" {
+		return Operation{}, errors.New("history actor must not be empty")
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	id, err := newID()
+	if err != nil {
+		return Operation{}, fmt.Errorf("create history identifier: %w", err)
+	}
+	now = now.UTC()
+	return Operation{Version: CurrentVersion, ID: id, PlanID: planID, StartedAt: now, UpdatedAt: now, Root: root, Actor: actor, Status: StatusRunning, Items: []Item{}}, nil
+}
 
 func (store Store) Save(operation Operation) error {
 	if err := validate(operation); err != nil {
@@ -100,7 +147,7 @@ func (store Store) Save(operation Operation) error {
 	if err := os.Rename(tempPath, filepath.Join(store.Directory, name)); err != nil {
 		return fmt.Errorf("publish cleanup history record: %w", err)
 	}
-	return nil
+	return store.prune()
 }
 
 func (store Store) Load(id string) (Operation, error) {
@@ -188,6 +235,40 @@ func (store Store) nextSequence(id string) (int, error) {
 	return maximum + 1, nil
 }
 
+func (store Store) prune() error {
+	entries, err := os.ReadDir(store.Directory)
+	if err != nil {
+		return fmt.Errorf("read cleanup history directory: %w", err)
+	}
+	type record struct {
+		name string
+		info os.FileInfo
+	}
+	records := make([]record, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return fmt.Errorf("inspect cleanup history record: %w", err)
+		}
+		records = append(records, record{name: entry.Name(), info: info})
+	}
+	if len(records) <= MaxRecords {
+		return nil
+	}
+	sort.Slice(records, func(i, j int) bool {
+		return records[i].info.ModTime().Before(records[j].info.ModTime())
+	})
+	for _, old := range records[:len(records)-MaxRecords] {
+		if err := os.Remove(filepath.Join(store.Directory, old.name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("prune cleanup history record: %w", err)
+		}
+	}
+	return nil
+}
+
 func validate(operation Operation) error {
 	if operation.Version != 0 && operation.Version != CurrentVersion {
 		return fmt.Errorf("unsupported cleanup history version %d", operation.Version)
@@ -216,6 +297,14 @@ func validID(id string) bool {
 		}
 	}
 	return true
+}
+
+func newID() (string, error) {
+	var bytes [16]byte
+	if _, err := rand.Read(bytes[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(bytes[:]), nil
 }
 
 func recordName(id string, sequence int) string {

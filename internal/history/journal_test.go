@@ -2,6 +2,7 @@ package history
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -157,5 +158,63 @@ func TestHistoryIdentifiersAndValidation(t *testing.T) {
 	}
 	if err := validate(Operation{ID: "valid", StartedAt: time.Now(), Root: "/root", Actor: "cli", Status: "running", Items: []Item{{ID: "one", Path: "/path", Status: "pending", Bytes: -1}}}); err == nil {
 		t.Fatal("accepted negative bytes")
+	}
+}
+
+func TestStorePruneRejectsNonDirectory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history")
+	if err := os.WriteFile(path, []byte("block"), 0o600); err != nil { t.Fatal(err) }
+	if err := (Store{Directory: path}).prune(); err == nil { t.Fatal("prune accepted a regular file") }
+}
+
+func TestDefaultDirectoryRejectsRelativeConfigPath(t *testing.T) {
+	if runtime.GOOS == "windows" { t.Skip("Windows uses APPDATA") }
+	t.Setenv("XDG_CONFIG_HOME", "relative")
+	if _, err := DefaultDirectory(); err == nil { t.Fatal("relative config path was accepted") }
+}
+
+func TestHistoryOperationDefaultsAndValidation(t *testing.T) {
+	directory, err := DefaultDirectory()
+	if err != nil || filepath.Base(directory) != "history" {
+		t.Fatalf("DefaultDirectory = %q, %v", directory, err)
+	}
+	now := time.Now().UTC()
+	operation, err := NewOperation(t.TempDir(), "plan-1", "cli", now)
+	if err != nil || operation.Version != CurrentVersion || operation.PlanID != "plan-1" || operation.Actor != "cli" || !operation.StartedAt.Equal(now) || len(operation.ID) != 32 {
+		t.Fatalf("NewOperation = %#v, %v", operation, err)
+	}
+	if _, err := NewOperation("", "plan", "cli", now); err == nil {
+		t.Fatal("NewOperation accepted empty root")
+	}
+	if _, err := NewOperation("/root", "plan", "", now); err == nil {
+		t.Fatal("NewOperation accepted empty actor")
+	}
+}
+
+func TestStorePrunesOldestHistoryRecords(t *testing.T) {
+	directory := t.TempDir()
+	store := Store{Directory: directory}
+	old := time.Now().Add(-time.Hour)
+	for index := 0; index <= MaxRecords; index++ {
+		name := recordName(fmt.Sprintf("operation-%04d", index), 1)
+		path := filepath.Join(directory, name)
+		if err := os.WriteFile(path, []byte("record"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if index == 0 {
+			if err := os.Chtimes(path, old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := store.prune(); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil || len(entries) != MaxRecords {
+		t.Fatalf("retained records = %d, %v; want %d", len(entries), err, MaxRecords)
+	}
+	if _, err := os.Stat(filepath.Join(directory, recordName("operation-0000", 1))); !os.IsNotExist(err) {
+		t.Fatalf("oldest history record still exists, stat error = %v", err)
 	}
 }
