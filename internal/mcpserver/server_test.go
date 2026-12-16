@@ -277,7 +277,6 @@ func TestResponseSizeIsBounded(t *testing.T) {
 	}
 }
 
-
 func TestServerProtocolInspectAndExplainConfinePaths(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module fixture\\n"), 0o600); err != nil {
