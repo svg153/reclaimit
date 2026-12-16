@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 )
 
 func hasCategoryEvidence(ctx context.Context, path, category, root string) bool {
@@ -53,31 +52,26 @@ func hasUntrackedEvidence(ctx context.Context, path, projectDir, scanRoot string
 	for directory := projectDir; ; directory = filepath.Dir(directory) {
 		gitMetadata := filepath.Join(directory, ".git")
 		if _, err := os.Lstat(gitMetadata); err == nil {
-			// #nosec G204 -- the executable is the fixed git binary and arguments are fixed.
-			command := exec.CommandContext(ctx, "git", "-C", directory, "rev-parse", "--show-toplevel")
-			output, err := command.Output()
+			relative, err := filepath.Rel(directory, path)
 			if err != nil {
 				return false
 			}
-			gitRoot := strings.TrimSpace(string(output))
-			relative, err := filepath.Rel(gitRoot, path)
-			if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-				return false
-			}
 			// #nosec G204 -- fixed git subcommand; -- separates the filesystem path from options.
-			tracked := exec.CommandContext(ctx, "git", "-C", gitRoot, "ls-files", "-z", "--", relative)
+			tracked := exec.CommandContext(ctx, "git", "-C", directory, "ls-files", "-z", "--", relative)
 			trackedOutput, err := tracked.Output()
 			if err != nil || len(trackedOutput) > 0 {
 				return false
 			}
 			// #nosec G204 -- fixed git subcommand; -- separates the filesystem path from options.
-			ignored := exec.CommandContext(ctx, "git", "-C", gitRoot, "check-ignore", "-q", "--", relative)
+			ignored := exec.CommandContext(ctx, "git", "-C", directory, "check-ignore", "-q", "--", relative)
 			if err := ignored.Run(); err == nil {
 				return false
 			} else if exitError, ok := err.(*exec.ExitError); !ok || exitError.ExitCode() != 1 {
 				return false
 			}
 			return true
+		} else if !os.IsNotExist(err) {
+			return false
 		}
 		if directory == scanRoot || filepath.Dir(directory) == directory {
 			return true
