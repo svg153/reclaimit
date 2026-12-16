@@ -189,6 +189,7 @@ func NewServer(root string) (*mcp.Server, error) {
 		}
 		return nil, output, nil
 	})
+	registerUnit4Tools(server, canonical)
 	return server, nil
 }
 
