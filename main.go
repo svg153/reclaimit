@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/svg153/reclaimit/internal/artifacts"
 	"github.com/svg153/reclaimit/internal/cli"
@@ -94,6 +95,9 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			return exitf(stderr, "error: %v\n", err)
 		}
 		return writeRuleOutput(stdout, stderr, cfg.OutFile, output, cfg.Anonymous)
+	}
+	if cfg.Command == "history-list" || cfg.Command == "history-show" {
+		return runHistoryCommand(cfg, stdout, stderr)
 	}
 	if cfg.Command == "doctor" {
 		report := doctor.Run(doctor.Options{
@@ -577,4 +581,148 @@ func humanizeBytes(bytes int64) string {
 		return fmt.Sprintf("%d %s", int(size), units[idx])
 	}
 	return fmt.Sprintf("%.1f %s", size, units[idx])
+}
+
+type historyListEntry struct {
+	ID        string    `json:"id"`
+	PlanID    string    `json:"plan_id,omitempty"`
+	StartedAt time.Time `json:"started_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Status    string    `json:"status"`
+	ItemCount int       `json:"item_count"`
+}
+
+type anonymousHistoryItem struct {
+	ID       string `json:"id"`
+	Status   string `json:"status"`
+	Bytes    int64  `json:"bytes"`
+	Measured bool   `json:"measured"`
+}
+
+type anonymousHistoryOperation struct {
+	ID        string                 `json:"id"`
+	PlanID    string                 `json:"plan_id,omitempty"`
+	StartedAt time.Time              `json:"started_at"`
+	UpdatedAt time.Time              `json:"updated_at"`
+	Status    string                 `json:"status"`
+	Items     []anonymousHistoryItem `json:"items"`
+}
+
+func runHistoryCommand(cfg cli.Options, stdout, stderr io.Writer) int {
+	directory, err := history.DefaultDirectory()
+	if err != nil {
+		return historyError(stderr, cfg.Anonymous, err)
+	}
+	store := history.Store{Directory: directory}
+	if cfg.Command == "history-list" {
+		operations, err := store.List()
+		if err != nil {
+			return historyError(stderr, cfg.Anonymous, err)
+		}
+		entries := make([]historyListEntry, 0, len(operations))
+		for _, operation := range operations {
+			entries = append(entries, historyListEntry{
+				ID:        operation.ID,
+				PlanID:    operation.PlanID,
+				StartedAt: operation.StartedAt,
+				UpdatedAt: operation.UpdatedAt,
+				Status:    operation.Status,
+				ItemCount: len(operation.Items),
+			})
+		}
+		if cfg.Format == "json" {
+			data, err := json.Marshal(entries)
+			if err != nil {
+				return historyError(stderr, cfg.Anonymous, err)
+			}
+			if err := writeString(stdout, string(data)+"\n"); err != nil {
+				return exitf(stderr, "error: writing cleanup history list\n")
+			}
+			return 0
+		}
+		if len(entries) == 0 {
+			if err := writeString(stdout, "No cleanup history records.\n"); err != nil {
+				return exitf(stderr, "error: writing cleanup history list\n")
+			}
+			return 0
+		}
+		var output strings.Builder
+		for _, entry := range entries {
+			fmt.Fprintf(&output, "%s  %s  items=%d  updated=%s\n",
+				entry.ID, entry.Status, entry.ItemCount, entry.UpdatedAt.Format(time.RFC3339))
+		}
+		if err := writeString(stdout, output.String()); err != nil {
+			return exitf(stderr, "error: writing cleanup history list\n")
+		}
+		return 0
+	}
+
+	operation, err := store.Load(cfg.HistoryID)
+	if err != nil {
+		return historyError(stderr, cfg.Anonymous, err)
+	}
+	var output string
+	if cfg.Format == "json" {
+		var data []byte
+		if cfg.Anonymous {
+			redacted := anonymousHistoryOperation{
+				ID:        operation.ID,
+				PlanID:    operation.PlanID,
+				StartedAt: operation.StartedAt,
+				UpdatedAt: operation.UpdatedAt,
+				Status:    operation.Status,
+				Items:     make([]anonymousHistoryItem, 0, len(operation.Items)),
+			}
+			for _, item := range operation.Items {
+				redacted.Items = append(redacted.Items, anonymousHistoryItem{
+					ID: item.ID, Status: item.Status, Bytes: item.Bytes, Measured: item.Measured,
+				})
+			}
+			data, err = json.Marshal(redacted)
+		} else {
+			data, err = json.Marshal(operation)
+		}
+		if err != nil {
+			return historyError(stderr, cfg.Anonymous, err)
+		}
+		output = string(data) + "\n"
+	} else if cfg.Anonymous {
+		var builder strings.Builder
+		fmt.Fprintf(&builder, "Operation %s\nStatus: %s\nStarted: %s\nUpdated: %s\n",
+			operation.ID, operation.Status,
+			operation.StartedAt.Format(time.RFC3339), operation.UpdatedAt.Format(time.RFC3339))
+		for _, item := range operation.Items {
+			fmt.Fprintf(&builder, "  %s  %s  %d bytes\n", item.ID, item.Status, item.Bytes)
+		}
+		output = builder.String()
+	} else {
+		var builder strings.Builder
+		fmt.Fprintf(&builder, "Operation %s\nStatus: %s\nRoot: %s\nStarted: %s\nUpdated: %s\n",
+			operation.ID, operation.Status, operation.Root,
+			operation.StartedAt.Format(time.RFC3339), operation.UpdatedAt.Format(time.RFC3339))
+		if operation.Error != "" {
+			fmt.Fprintf(&builder, "Error: %s\n", operation.Error)
+		}
+		for _, item := range operation.Items {
+			fmt.Fprintf(&builder, "  %s  %s  %d bytes  %s\n", item.ID, item.Status, item.Bytes, item.Path)
+			if item.QuarantinePath != "" {
+				fmt.Fprintf(&builder, "    quarantine: %s\n", item.QuarantinePath)
+			}
+			if item.Error != "" {
+				fmt.Fprintf(&builder, "    error: %s\n", item.Error)
+			}
+		}
+		output = builder.String()
+	}
+	if err := writeString(stdout, output); err != nil {
+		return exitf(stderr, "error: writing cleanup history record\n")
+	}
+	return 0
+}
+
+func historyError(stderr io.Writer, anonymous bool, err error) int {
+	if anonymous {
+		return exitf(stderr, "error: cleanup history unavailable\n")
+	}
+	return exitf(stderr, "error: %v\n", err)
 }
