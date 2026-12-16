@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -29,6 +30,61 @@ func mustMkdirRootTest(t *testing.T, path string) {
 			}
 		}
 	}
+}
+
+func TestRunAnalyzeLoadsExplicitRulePack(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "project")
+	mustMkdirRootTest(t, filepath.Join(repo, ".git"))
+	command := exec.Command("git", "-C", repo, "init")
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, output)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module fixture\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustMkdirRootTest(t, filepath.Join(repo, "generated-data"))
+	if err := os.WriteFile(filepath.Join(repo, "generated-data", "data.bin"), []byte("candidate data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pack := scanner.UserRulePack{Version: scanner.UserRulePackVersion, Rules: []scanner.Rule{{
+		ID: "custom-generated", Display: "Generated data", Description: "Locally generated project data.",
+		SafetyNote: "Inspect before removal.", RiskLevel: scanner.RiskReview, Cost: "high",
+		Regeneration: "Inspect and regenerate manually.", Provenance: "test fixture",
+		Match:    scanner.RuleMatch{DirectoryNames: []string{"generated-data"}},
+		Evidence: scanner.RuleEvidence{ParentAny: []string{"go.mod"}},
+	}}}
+	encoded, err := json.Marshal(pack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packPath := filepath.Join(root, "rules.json")
+	if err := os.WriteFile(packPath, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"analyze", "--root", root, "--format", "json", "--min-candidate-size", "1", "--rules-file", packPath}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Run returned %d: %s", code, stderr.String())
+	}
+	var report struct {
+		Candidates []struct {
+			CategoryKey string `json:"category_key"`
+			RiskLevel   string `json:"risk_level"`
+		} `json:"candidates"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatalf("decode report: %v\n%s", err, stdout.String())
+	}
+	for _, candidate := range report.Candidates {
+		if candidate.CategoryKey == "custom-generated" {
+			if candidate.RiskLevel != scanner.RiskReview {
+				t.Fatalf("custom candidate risk = %q, want review", candidate.RiskLevel)
+			}
+			return
+		}
+	}
+	t.Fatalf("custom candidate missing from report: %+v", report.Candidates)
 }
 
 func TestRun_Version(t *testing.T) {

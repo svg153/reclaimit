@@ -77,6 +77,11 @@ func IncludeCategory(category string, includeSet, excludeSet map[string]struct{}
 
 // CategoryKeys returns the stable, sorted set accepted by category filters.
 func CategoryKeys() []string {
+	return CategoryKeysForCatalog(builtInCatalogData)
+}
+
+func CategoryKeysForCatalog(catalog RuleCatalog) []string {
+	categories := categoriesFromCatalog(catalog)
 	keys := make([]string, 0, len(categories))
 	for _, category := range categories {
 		keys = append(keys, category.Key)
@@ -86,7 +91,11 @@ func CategoryKeys() []string {
 }
 
 func validateCategoryFilters(include, exclude []string) error {
-	keys := CategoryKeys()
+	return validateCategoryFiltersForCatalog(include, exclude, builtInCatalogData)
+}
+
+func validateCategoryFiltersForCatalog(include, exclude []string, catalog RuleCatalog) error {
+	keys := CategoryKeysForCatalog(catalog)
 	known := ListToSet(keys)
 	for _, filter := range append(append([]string{}, include...), exclude...) {
 		if _, ok := known[filter]; !ok {
@@ -97,12 +106,20 @@ func validateCategoryFilters(include, exclude []string) error {
 }
 
 func MatchDirectory(path string) (Category, bool) {
-	for _, rule := range builtInCatalogData.Rules {
+	return MatchDirectoryForCatalog(path, builtInCatalogData)
+}
+
+func MatchDirectoryForCatalog(path string, catalog RuleCatalog) (Category, bool) {
+	for _, rule := range catalog.Rules {
 		if matchesDirectoryRule(rule, path) {
-			return categoryForRule(rule.ID), true
+			return categoryFromRule(rule), true
 		}
 	}
 	return Category{}, false
+}
+
+func categoryFromRule(rule Rule) Category {
+	return categoriesFromCatalog(RuleCatalog{Version: RuleCatalogVersion, Rules: []Rule{rule}})[0]
 }
 
 func matchesDirectoryRule(rule Rule, path string) bool {
@@ -154,17 +171,21 @@ func hasPathSuffix(path, suffix string) bool {
 }
 
 func MatchFile(path string) (Category, bool) {
+	return MatchFileForCatalog(path, builtInCatalogData)
+}
+
+func MatchFileForCatalog(path string, catalog RuleCatalog) (Category, bool) {
 	ext := filepath.Ext(path)
 	name := filepath.Base(path)
-	for _, rule := range builtInCatalogData.Rules {
+	for _, rule := range catalog.Rules {
 		for _, fileName := range rule.Match.FileNames {
 			if name == fileName {
-				return categoryForRule(rule.ID), true
+				return categoryFromRule(rule), true
 			}
 		}
 		for _, extension := range rule.Match.FileExtensions {
 			if ext != "" && len(ext) > 1 && strings.EqualFold(ext, extension) {
-				return categoryForRule(rule.ID), true
+				return categoryFromRule(rule), true
 			}
 		}
 	}

@@ -23,6 +23,7 @@ const defaultWorkers = 8
 // Workers controls the traversal-wide worker pool.
 type AnalyzeOptions struct {
 	Root              string
+	Catalog           RuleCatalog
 	GroupMode         string
 	GroupDepth        int
 	TopFiles          int
@@ -105,7 +106,10 @@ func AnalyzeWithContext(ctx context.Context, command string, opts AnalyzeOptions
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
 	}
-	if err := validateCategoryFilters(opts.IncludeCategories, opts.ExcludeCategories); err != nil {
+	if opts.Catalog.Version == 0 {
+		opts.Catalog = BuiltInRuleCatalog()
+	}
+	if err := validateCategoryFiltersForCatalog(opts.IncludeCategories, opts.ExcludeCategories, opts.Catalog); err != nil {
 		return Report{}, err
 	}
 	if err := validateRiskProfile(opts.RiskProfile); err != nil {
@@ -258,7 +262,7 @@ func (sc *scanContext) scanTree(ctx context.Context, parent string, entries []os
 					if !ok {
 						return
 					}
-					inspection := sc.inspect(task)
+					inspection := sc.inspect(ctx, task)
 					select {
 					case results <- inspection:
 					case <-ctx.Done():
@@ -286,7 +290,8 @@ func (sc *scanContext) scanTree(ctx context.Context, parent string, entries []os
 
 	finalizeDirectory := func(state *directoryState) {
 		if state.dirIsCandidate && (!state.task.inCandidateDir || len(state.dirCategory.DirectoryPaths) > 0) &&
-			hasCategoryEvidence(ctx, state.task.path, state.dirCategory.Key, sc.opts.Root) &&
+			hasCategoryEvidenceInCatalog(ctx, state.task.path, state.dirCategory.Key, sc.opts.Root, sc.opts.Catalog) &&
+			(!isCustomRuleID(state.dirCategory.Key) || !isProtectedUserDataPath(state.task.path)) &&
 			IncludeCandidate(state.dirCategory, sc.includeSet, sc.excludeSet, sc.opts.RiskProfile) && state.summary.bytes >= sc.opts.MinCandidateSize {
 			sc.addCandidate(Candidate{
 				root:        sc.opts.Root,
@@ -384,7 +389,7 @@ func (sc *scanContext) scanTree(ctx context.Context, parent string, entries []os
 	return collected, nil
 }
 
-func (sc *scanContext) inspect(task scanTask) scanInspection {
+func (sc *scanContext) inspect(ctx context.Context, task scanTask) scanInspection {
 	inspection := scanInspection{task: task}
 	info, err := sc.operations.lstat(task.path)
 	if err != nil {
@@ -405,7 +410,7 @@ func (sc *scanContext) inspect(task scanTask) scanInspection {
 	if info.IsDir() {
 		inspection.isDirectory = true
 		inspection.summary.modifiedAt = info.ModTime()
-		inspection.dirCategory, inspection.dirIsCandidate = MatchDirectory(task.path)
+		inspection.dirCategory, inspection.dirIsCandidate = MatchDirectoryForCatalog(task.path, sc.opts.Catalog)
 		inspection.nextInCandidate = task.inCandidateDir || inspection.dirIsCandidate
 		inspection.entries, inspection.err = sc.operations.readDir(task.path)
 		if filepath.Base(task.path) == ".git" {
@@ -416,18 +421,22 @@ func (sc *scanContext) inspect(task scanTask) scanInspection {
 	if !info.Mode().IsRegular() {
 		return inspection
 	}
-	inspection.summary = sc.scanFile(task.path, info, task.inCandidateDir)
+	inspection.summary = sc.scanFile(ctx, task.path, info, task.inCandidateDir)
 	return inspection
 }
 
-func (sc *scanContext) scanFile(path string, info os.FileInfo, inCandidateDir bool) scanSummary {
+func (sc *scanContext) scanFile(ctx context.Context, path string, info os.FileInfo, inCandidateDir bool) scanSummary {
 	size := info.Size()
 	sc.mu.Lock()
 	sc.report.TopFiles = PushTop(sc.report.TopFiles, PathSize{Path: path, Bytes: size}, sc.opts.TopFiles)
 	sc.mu.Unlock()
 
-	fileCategory, fileIsCandidate := MatchFile(path)
-	if fileIsCandidate && !inCandidateDir && IncludeCandidate(fileCategory, sc.includeSet, sc.excludeSet, sc.opts.RiskProfile) && size >= sc.opts.MinCandidateSize {
+	fileCategory, fileIsCandidate := MatchFileForCatalog(path, sc.opts.Catalog)
+	customFileEvidence := true
+	if fileIsCandidate && isCustomRuleID(fileCategory.Key) {
+		customFileEvidence = hasCategoryEvidenceInCatalog(ctx, path, fileCategory.Key, sc.opts.Root, sc.opts.Catalog) && !isProtectedUserDataPath(path)
+	}
+	if fileIsCandidate && customFileEvidence && !inCandidateDir && IncludeCandidate(fileCategory, sc.includeSet, sc.excludeSet, sc.opts.RiskProfile) && size >= sc.opts.MinCandidateSize {
 		sc.addCandidate(Candidate{
 			root:        sc.opts.Root,
 			Category:    fileCategory.Display,
@@ -449,6 +458,22 @@ func (sc *scanContext) scanFile(path string, info os.FileInfo, inCandidateDir bo
 		}
 	}
 	return scanSummary{bytes: size, modifiedAt: info.ModTime()}
+}
+
+func isCustomRuleID(id string) bool {
+	_, builtIn := builtInRuleByID(id)
+	return !builtIn
+}
+
+func isProtectedUserDataPath(path string) bool {
+	parts := strings.FieldsFunc(filepath.Clean(path), func(r rune) bool { return r == '/' || r == '\\' })
+	for _, part := range parts {
+		switch strings.ToLower(part) {
+		case ".ssh", ".aws", ".gnupg", ".kube", ".azure":
+			return true
+		}
+	}
+	return false
 }
 
 func (sc *scanContext) groupFor(path string) string {
