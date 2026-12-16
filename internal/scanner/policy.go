@@ -23,7 +23,11 @@ func PolicyFingerprintWithProject(profile PolicyProfile, projectFingerprint stri
 	return hex.EncodeToString(digest[:])
 }
 
-func fingerprintCandidatePolicy(snapshot string, rule Rule) string {
+func fingerprintCandidatePolicy(profile PolicyProfile, rule Rule) string {
+	return fingerprintCandidatePolicySnapshot(PolicyFingerprint(profile), rule)
+}
+
+func fingerprintCandidatePolicySnapshot(snapshot string, rule Rule) string {
 	value := fmt.Sprintf("%s|rule:%s", snapshot, ruleFingerprint(rule))
 	digest := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(digest[:])

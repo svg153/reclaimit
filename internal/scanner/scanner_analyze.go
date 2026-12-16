@@ -504,7 +504,7 @@ func (sc *scanContext) addCandidate(candidate Candidate) {
 	candidate.policyVersion = PolicyVersion
 	candidate.policySnapshot = sc.report.PolicyFingerprint
 	if rule, ok := ruleByID(sc.opts.Catalog, candidate.CategoryKey); ok {
-		candidate.policy = fingerprintCandidatePolicy(candidate.policySnapshot, rule)
+		candidate.policy = fingerprintCandidatePolicySnapshot(candidate.policySnapshot, rule)
 		if override, found := sc.projectPolicy.OverrideFor(candidate.Group); found {
 			candidate.ProjectOverride = override.Mode
 			candidate.PolicyReviewOnly = true
