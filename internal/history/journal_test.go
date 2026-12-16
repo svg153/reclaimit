@@ -3,11 +3,11 @@ package history
 import (
 	"encoding/json"
 	"errors"
-	"strings"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
