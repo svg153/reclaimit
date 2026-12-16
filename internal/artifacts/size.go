@@ -14,30 +14,41 @@ const directoryChunk = 64
 var ErrTraversalBudgetExceeded = errors.New("classification exceeds the configured entry budget")
 
 type entryBudget struct {
-	mu sync.Mutex
-	limit int64
-	used int64
+	mu       sync.Mutex
+	limit    int64
+	used     int64
 	exceeded bool
 }
 
 func newEntryBudget(limit int64) *entryBudget {
-	if limit <= 0 { limit = defaultMaxEntries }
+	if limit <= 0 {
+		limit = defaultMaxEntries
+	}
 	return &entryBudget{limit: limit}
 }
 
 // readDir counts every discovered entry and reads only bounded chunks. The
 // lock makes the global allowance exact even when candidate scans run in parallel.
-func (b *entryBudget) readDir(path string) ([]os.DirEntry, error) {
+func (b *entryBudget) readDir(path string) (entries []os.DirEntry, err error) {
 	file, err := os.Open(path)
-	if err != nil { return nil, err }
-	defer file.Close()
-	var entries []os.DirEntry
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+	}()
 	for {
 		b.mu.Lock()
 		remaining := b.limit - b.used
 		n := directoryChunk
-		if remaining < int64(n) { n = int(remaining) + 1 }
-		if n < 1 { n = 1 }
+		if remaining < int64(n) {
+			n = int(remaining) + 1
+		}
+		if n < 1 {
+			n = 1
+		}
 		batch, readErr := file.ReadDir(n)
 		if int64(len(batch)) > remaining {
 			b.exceeded = true
@@ -48,7 +59,9 @@ func (b *entryBudget) readDir(path string) ([]os.DirEntry, error) {
 		b.mu.Unlock()
 		entries = append(entries, batch...)
 		if readErr != nil {
-			if errors.Is(readErr, io.EOF) { return entries, nil }
+			if errors.Is(readErr, io.EOF) {
+				return entries, nil
+			}
 			return nil, readErr
 		}
 	}
@@ -67,11 +80,15 @@ func dirSizeWithBudget(dir string, budget *entryBudget) (int64, error) {
 		current := dirs[last]
 		dirs = dirs[:last]
 		entries, err := budget.readDir(current)
-		if err != nil { return size, err }
+		if err != nil {
+			return size, err
+		}
 		for _, entry := range entries {
 			path := filepath.Join(current, entry.Name())
 			info, err := entry.Info()
-			if err != nil { continue }
+			if err != nil {
+				continue
+			}
 			if entry.IsDir() {
 				dirs = append(dirs, path)
 			} else if info.Mode().IsRegular() {
