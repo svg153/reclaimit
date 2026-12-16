@@ -25,7 +25,30 @@ func TestInjectedAdapterPreservesTypedActivityStates(t *testing.T) {
 			if err != nil || got.State != state {
 				t.Fatalf("Inspect() = %+v, %v; want state %q", got, err, state)
 			}
+			if normalized := got.Normalize(); normalized.State != state {
+				t.Fatalf("Normalize() changed known state %q to %q", state, normalized.State)
+			}
 		})
+	}
+}
+
+func TestEvidenceNormalizeFailsClosedAndDropsUnverifiedMatches(t *testing.T) {
+	match := ProcessContext{Tool: ToolGo, WorkingDirectory: "/workspace/project"}
+	for _, state := range []State{StateRecent, StateInactive, StateInaccessible, StateUnsupported, StateAmbiguous, StateUnknown, State("future-state")} {
+		t.Run(string(state), func(t *testing.T) {
+			evidence := Evidence{State: state, Matches: []ProcessContext{match}}
+			normalized := evidence.Normalize()
+			if state == State("future-state") && normalized.State != StateUnknown {
+				t.Fatalf("unknown state normalized to %q", normalized.State)
+			}
+			if len(normalized.Matches) != 0 {
+				t.Fatalf("non-active evidence retained matches: %+v", normalized)
+			}
+		})
+	}
+	active := (Evidence{State: StateActive, Matches: []ProcessContext{match}}).Normalize()
+	if len(active.Matches) != 1 || active.Matches[0] != match {
+		t.Fatalf("active evidence lost verified match: %+v", active)
 	}
 }
 

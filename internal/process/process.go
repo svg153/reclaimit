@@ -46,6 +46,21 @@ type Evidence struct {
 	Matches []ProcessContext `json:"-"`
 }
 
+// Normalize keeps process matches only for verified active evidence and maps
+// invalid state values to Unknown. Callers should normalize injected evidence
+// before using it for project activity decisions.
+func (evidence Evidence) Normalize() Evidence {
+	switch evidence.State {
+	case StateActive, StateRecent, StateInactive, StateInaccessible, StateUnsupported, StateAmbiguous, StateUnknown:
+	default:
+		evidence.State = StateUnknown
+	}
+	if evidence.State != StateActive {
+		evidence.Matches = nil
+	}
+	return evidence
+}
+
 // Adapter inspects activity without changing process state. Unsupported or
 // unverifiable observations must use a conservative State and remain kept.
 type Adapter interface {
