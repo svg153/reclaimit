@@ -17,6 +17,10 @@ func TestNewServerRequiresExplicitRoot(t *testing.T) {
 
 func TestServerProtocolOverview(t *testing.T) {
 	root := t.TempDir()
+	fixture := filepath.Join(root, "unchanged")
+	if err := os.WriteFile(fixture, []byte("synthetic"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	server, err := NewServer(root)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
@@ -54,7 +58,8 @@ func TestServerProtocolOverview(t *testing.T) {
 	if result.IsError || len(result.Content) == 0 {
 		t.Fatalf("overview result = %#v", result)
 	}
-	if _, err := os.Stat(filepath.Join(root, "unchanged")); !os.IsNotExist(err) {
-		t.Fatalf("tool changed fixture root: stat error = %v", err)
+	data, err := os.ReadFile(fixture)
+	if err != nil || string(data) != "synthetic" {
+		t.Fatalf("tool changed fixture: contents=%q error=%v", data, err)
 	}
 }
