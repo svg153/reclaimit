@@ -19,12 +19,12 @@ func TestStorePersistsVersionedInterruptedQuarantine(t *testing.T) {
 		UpdatedAt: time.Date(2026, 12, 16, 10, 0, 1, 0, time.UTC),
 		Root:      filepath.Join(dir, "workspace"),
 		Actor:     "cli",
-		Status:    StatusInterrupted,
+		Status:    "interrupted",
 		Items: []Item{{
 			ID:             "item-1",
 			Path:           filepath.Join(dir, "workspace", "cache"),
 			QuarantinePath: filepath.Join(dir, "workspace", ".reclaimit-quarantine-1", "candidate"),
-			Status:         StatusQuarantined,
+			Status:         "quarantined",
 			Bytes:          42,
 			Measured:       true,
 		}},
@@ -53,7 +53,7 @@ func TestStorePersistsVersionedInterruptedQuarantine(t *testing.T) {
 func TestStoreCreatesPrivateFilesAndDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state", "reclaimit")
 	store := Store{Directory: dir}
-	operation := Operation{ID: "private", StartedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(), Root: t.TempDir(), Actor: "cli", Status: StatusRunning}
+	operation := Operation{ID: "private", StartedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(), Root: t.TempDir(), Actor: "cli", Status: "running"}
 	if err := store.Save(operation); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -97,19 +97,52 @@ func TestStoreListHandlesMissingDirectoryAndNotFound(t *testing.T) {
 	}
 }
 
+func TestStoreRejectsRegularFileAsHistoryDirectory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history")
+	if err := os.WriteFile(path, []byte("block"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := Store{Directory: path}
+	if _, err := store.List(); err == nil {
+		t.Fatal("List accepted a regular file as its directory")
+	}
+	if err := store.Save(Operation{ID: "operation", StartedAt: time.Now(), Root: "/root", Actor: "cli", Status: "running"}); err == nil {
+		t.Fatal("Save accepted a regular file as its directory")
+	}
+}
+
 func TestStoreWritesIncreasingSnapshotsAndLoadsLatest(t *testing.T) {
 	store := Store{Directory: filepath.Join(t.TempDir(), "history")}
-	operation := Operation{ID: "repeat", StartedAt: time.Now().UTC(), Root: t.TempDir(), Actor: "cli", Status: StatusRunning, Items: []Item{}}
+	operation := Operation{ID: "repeat", StartedAt: time.Now().UTC(), Root: t.TempDir(), Actor: "cli", Status: "running", Items: []Item{}}
 	if err := store.Save(operation); err != nil {
 		t.Fatal(err)
 	}
-	operation.Status = StatusComplete
+	operation.Status = "complete"
 	if err := store.Save(operation); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := store.Load(operation.ID)
-	if err != nil || loaded.Sequence != 2 || loaded.Status != StatusComplete {
+	if err != nil || loaded.Sequence != 2 || loaded.Status != "complete" {
 		t.Fatalf("latest snapshot = %#v, %v", loaded, err)
+	}
+}
+
+func TestStoreSaveCleansTemporaryFileWhenPublishFails(t *testing.T) {
+	dir := t.TempDir()
+	store := Store{Directory: dir}
+	if err := os.Mkdir(filepath.Join(dir, recordName("blocked", 1)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	op := Operation{ID: "blocked", StartedAt: time.Now().UTC(), Root: t.TempDir(), Actor: "cli", Status: "running"}
+	if err := store.Save(op); err == nil {
+		t.Fatal("Save succeeded despite an occupied snapshot path")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != recordName("blocked", 1) {
+		t.Fatalf("temporary file was not cleaned after publish failure: %#v", entries)
 	}
 }
 
@@ -134,6 +167,29 @@ func TestStoreListRejectsMalformedRecordAndFilenameMismatch(t *testing.T) {
 	}
 }
 
+func TestParseRecordName(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		wantID   string
+		wantSeq  int
+		wantOkay bool
+	}{
+		{name: "operation-2-00000003.json", wantID: "operation-2", wantSeq: 3, wantOkay: true},
+		{name: "no-extension.jsonx"},
+		{name: "-00000001.json"},
+		{name: "bad_id-00000001.json"},
+		{name: "operation-zero-00000000.json"},
+		{name: "operation-nope.json"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			id, sequence, okay := parseRecordName(test.name)
+			if id != test.wantID || sequence != test.wantSeq || okay != test.wantOkay {
+				t.Fatalf("parseRecordName(%q) = %q, %d, %v", test.name, id, sequence, okay)
+			}
+		})
+	}
+}
+
 func TestHistoryIdentifiersAndValidation(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -151,10 +207,10 @@ func TestHistoryIdentifiersAndValidation(t *testing.T) {
 			}
 		})
 	}
-	if err := validate(Operation{ID: "valid", Root: "/root", Actor: "cli", Status: StatusRunning}); err == nil {
+	if err := validate(Operation{ID: "valid", Root: "/root", Actor: "cli", Status: "running"}); err == nil {
 		t.Fatal("validate accepted an operation without a start time")
 	}
-	if err := validate(Operation{ID: "valid", StartedAt: time.Now(), Root: "/root", Actor: "cli", Status: StatusRunning, Items: []Item{{ID: "one", Path: "/path", Status: StatusPending, Bytes: -1}}}); err == nil {
+	if err := validate(Operation{ID: "valid", StartedAt: time.Now(), Root: "/root", Actor: "cli", Status: "running", Items: []Item{{ID: "one", Path: "/path", Status: "pending", Bytes: -1}}}); err == nil {
 		t.Fatal("validate accepted a negative byte count")
 	}
 }

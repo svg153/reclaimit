@@ -13,19 +13,7 @@ import (
 	"time"
 )
 
-const (
-	CurrentVersion = 1
-
-	StatusRunning     = "running"
-	StatusInterrupted = "interrupted"
-	StatusComplete    = "complete"
-	StatusFailed      = "failed"
-	StatusPending     = "pending"
-	StatusPrepared    = "prepared"
-	StatusQuarantined = "quarantined"
-	StatusDeleted     = "deleted"
-	StatusSkipped     = "skipped"
-)
+const CurrentVersion = 1
 
 var ErrNotFound = errors.New("cleanup history record not found")
 
@@ -82,7 +70,7 @@ func (store Store) Save(operation Operation) error {
 		return fmt.Errorf("create cleanup history record: %w", err)
 	}
 	tempPath := temp.Name()
-	defer os.Remove(tempPath)
+	defer func() { _ = os.Remove(tempPath) }()
 	if err := temp.Chmod(0o600); err != nil {
 		_ = temp.Close()
 		return fmt.Errorf("secure cleanup history record: %w", err)
