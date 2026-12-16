@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -19,9 +20,34 @@ import (
 
 const defaultWorkers = 8
 
+// ErrTraversalBudgetExceeded is returned when MaxEntries prevents a complete scan.
+var ErrTraversalBudgetExceeded = errors.New("traversal entry budget exceeded")
+
+// TraversalBudgetError reports bounded work completed before the scan was stopped.
+type TraversalBudgetError struct {
+	Limit            int64
+	EntriesRead      int64
+	EntriesQueued    int64
+	EntriesInspected int64
+}
+
+func (e *TraversalBudgetError) Error() string {
+	return fmt.Sprintf("%v (limit %d)", ErrTraversalBudgetExceeded, e.Limit)
+}
+
+func (e *TraversalBudgetError) Unwrap() error { return ErrTraversalBudgetExceeded }
+
+type directoryReader interface {
+	ReadDir(int) ([]os.DirEntry, error)
+	Close() error
+}
+
+const directoryReadChunk = 64
+
 // AnalyzeOptions are scanner-specific options independent from CLI routing.
 // MaxDepth is the maximum traversal depth below Root; zero means unlimited.
 // Workers controls the traversal-wide worker pool.
+// MaxEntries caps discovered entries; zero means unlimited.
 type AnalyzeOptions struct {
 	Root              string
 	Catalog           RuleCatalog
@@ -33,6 +59,7 @@ type AnalyzeOptions struct {
 	MinCandidateSize  int64
 	MaxDepth          int
 	Workers           int
+	MaxEntries        int64
 	OlderThan         time.Duration
 	InactiveProjects  time.Duration
 	TargetPlanning    bool
@@ -93,12 +120,14 @@ type directoryState struct {
 
 type scanOperations struct {
 	lstat   func(string) (os.FileInfo, error)
-	readDir func(string) ([]os.DirEntry, error)
+	openDir func(string) (directoryReader, error)
 }
 
 var defaultScanOperations = scanOperations{
-	lstat:   os.Lstat,
-	readDir: os.ReadDir,
+	lstat: os.Lstat,
+	openDir: func(path string) (directoryReader, error) {
+		return os.Open(path)
+	},
 }
 
 func AnalyzeWithOptions(command string, opts AnalyzeOptions, logger *slog.Logger) (Report, error) {
@@ -128,6 +157,9 @@ func AnalyzeWithContext(ctx context.Context, command string, opts AnalyzeOptions
 	}
 	if opts.MaxDepth < 0 {
 		return Report{}, fmt.Errorf("max depth must be >= 0")
+	}
+	if opts.MaxEntries < 0 {
+		return Report{}, fmt.Errorf("max entries must be >= 0")
 	}
 	if opts.Workers <= 0 {
 		opts.Workers = defaultWorkers
@@ -175,7 +207,7 @@ func AnalyzeWithContext(ctx context.Context, command string, opts AnalyzeOptions
 		projectPolicy:  projectPolicy,
 	}
 
-	entries, err := sc.operations.readDir(opts.Root)
+	entries, err := sc.readDir(ctx, opts.Root)
 	if err != nil {
 		return Report{}, err
 	}
@@ -256,10 +288,75 @@ type scanContext struct {
 	projectPolicy  ProjectPolicy
 
 	mu                   sync.Mutex
+	budgetMu             sync.Mutex
+	budgetExceeded       bool
+	entriesRead          atomic.Int64
+	entriesQueued        atomic.Int64
+	entriesInspected     atomic.Int64
 	entriesScanned       atomic.Int64
 	entriesSkipped       atomic.Int64
 	truncatedDirectories atomic.Int64
 	maxDepthReached      atomic.Int64
+}
+
+func (sc *scanContext) readDir(ctx context.Context, path string) (entries []os.DirEntry, err error) {
+	if sc.opts.MaxEntries > 0 {
+		sc.budgetMu.Lock()
+		defer sc.budgetMu.Unlock()
+		if sc.budgetExceeded {
+			return nil, sc.traversalBudgetError()
+		}
+	}
+	reader, err := sc.operations.openDir(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := reader.Close(); err == nil && closeErr != nil {
+			err = closeErr
+		}
+	}()
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		chunkSize := directoryReadChunk
+		remaining := int64(0)
+		if sc.opts.MaxEntries > 0 {
+			remaining = sc.opts.MaxEntries - sc.entriesRead.Load()
+			if remaining < 0 {
+				remaining = 0
+			}
+			if remaining < int64(chunkSize) {
+				chunkSize = int(remaining + 1)
+			}
+		}
+		chunk, readErr := reader.ReadDir(chunkSize)
+		sc.entriesRead.Add(int64(len(chunk)))
+		if sc.opts.MaxEntries > 0 && int64(len(chunk)) > remaining {
+			sc.budgetExceeded = true
+			return nil, sc.traversalBudgetError()
+		}
+		entries = append(entries, chunk...)
+		if errors.Is(readErr, io.EOF) {
+			return entries, nil
+		}
+		if readErr != nil {
+			return nil, readErr
+		}
+		if len(chunk) == 0 {
+			return nil, fmt.Errorf("directory read returned no entries without EOF")
+		}
+	}
+}
+
+func (sc *scanContext) traversalBudgetError() *TraversalBudgetError {
+	return &TraversalBudgetError{
+		Limit:            sc.opts.MaxEntries,
+		EntriesRead:      sc.entriesRead.Load(),
+		EntriesQueued:    sc.entriesQueued.Load(),
+		EntriesInspected: sc.entriesInspected.Load(),
+	}
 }
 
 func (sc *scanContext) scanTree(ctx context.Context, parent string, entries []os.DirEntry) ([]scanChildResult, error) {
@@ -309,6 +406,7 @@ func (sc *scanContext) scanTree(ctx context.Context, parent string, entries []os
 			depth:    1,
 		})
 		nextID++
+		sc.entriesQueued.Add(1)
 	}
 
 	states := make(map[int]*directoryState)
@@ -376,6 +474,11 @@ func (sc *scanContext) scanTree(ctx context.Context, parent string, entries []os
 			queue = queue[1:]
 		case inspection := <-results:
 			if inspection.err != nil {
+				if errors.Is(inspection.err, ErrTraversalBudgetExceeded) {
+					cancel()
+					stopWorkers()
+					return nil, inspection.err
+				}
 				sc.skip(inspection.task.path, inspection.err)
 				complete(inspection.task.parentID, inspection.task.path, scanSummary{})
 				continue
@@ -407,6 +510,7 @@ func (sc *scanContext) scanTree(ctx context.Context, parent string, entries []os
 					depth:          state.task.depth + 1,
 				})
 				nextID++
+				sc.entriesQueued.Add(1)
 			}
 		}
 	}
@@ -417,6 +521,7 @@ func (sc *scanContext) scanTree(ctx context.Context, parent string, entries []os
 
 func (sc *scanContext) inspect(ctx context.Context, task scanTask) scanInspection {
 	inspection := scanInspection{task: task}
+	sc.entriesInspected.Add(1)
 	info, err := sc.operations.lstat(task.path)
 	if err != nil {
 		inspection.err = err
@@ -438,7 +543,7 @@ func (sc *scanContext) inspect(ctx context.Context, task scanTask) scanInspectio
 		inspection.summary.modifiedAt = info.ModTime()
 		inspection.dirCategory, inspection.dirIsCandidate = MatchDirectoryWithEvidence(task.path, sc.opts.Root, sc.opts.Catalog)
 		inspection.nextInCandidate = task.inCandidateDir || inspection.dirIsCandidate
-		inspection.entries, inspection.err = sc.operations.readDir(task.path)
+		inspection.entries, inspection.err = sc.readDir(ctx, task.path)
 		if filepath.Base(task.path) == ".git" {
 			sc.recordProjectMarker(filepath.Dir(task.path), info.ModTime())
 		}
