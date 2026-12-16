@@ -51,6 +51,7 @@ type Options struct {
 	OutFile           string
 	IgnoreFile        string
 	RulesFile         string
+	RulePath          string
 	IncludeCategories []string
 	ExcludeCategories []string
 	ExcludeGroups     []string
@@ -84,11 +85,31 @@ func ParseConfig(args []string) (Options, error) {
 	if len(args) > 0 {
 		switch args[0] {
 		case "rules":
-			if len(args) < 2 || args[1] != "validate" {
-				return cfg, fmt.Errorf("rules requires the validate subcommand")
+			if len(args) < 2 {
+				return cfg, fmt.Errorf("rules requires list, validate, or explain")
 			}
-			cfg.Command = "rules-validate"
-			args = args[2:]
+			switch args[1] {
+			case "validate":
+				cfg.Command = "rules-validate"
+				args = args[2:]
+			case "list":
+				cfg.Command = "rules-list"
+				args = args[2:]
+			case "explain":
+				if len(args) == 3 && (args[2] == "-h" || args[2] == "--help") {
+					cfg.Command = "help"
+					cfg.HelpTopic = "rules-explain"
+					return cfg, nil
+				}
+				if len(args) < 3 || strings.HasPrefix(args[2], "-") {
+					return cfg, fmt.Errorf("rules explain requires a path")
+				}
+				cfg.Command = "rules-explain"
+				cfg.RulePath = args[2]
+				args = args[3:]
+			default:
+				return cfg, fmt.Errorf("unsupported rules subcommand %q", args[1])
+			}
 		case "help":
 			if len(args) > 2 {
 				return cfg, fmt.Errorf("unexpected arguments after help topic: %q", strings.Join(args[2:], " "))
@@ -215,8 +236,11 @@ func ParseConfig(args []string) (Options, error) {
 	if cfg.Command == "rules-validate" && cfg.RulesFile == "" {
 		return cfg, errors.New("rules validate requires --rules-file")
 	}
-	if cfg.RulesFile != "" && cfg.Command != "rules-validate" && cfg.Command != "analyze" && cfg.Command != "clean" {
-		return cfg, errors.New("--rules-file is supported only with analyze, clean, and rules validate")
+	if cfg.RulesFile != "" && cfg.Command != "rules-validate" && cfg.Command != "rules-list" && cfg.Command != "rules-explain" && cfg.Command != "analyze" && cfg.Command != "clean" {
+		return cfg, errors.New("--rules-file is supported only with analyze, clean, and rules commands")
+	}
+	if (cfg.Command == "rules-list" || cfg.Command == "rules-explain") && cfg.Format == "markdown" {
+		return cfg, errors.New("rules list and explain support plain or json output")
 	}
 
 	if cfg.Format != "plain" && cfg.Format != "markdown" && cfg.Format != "json" {
@@ -308,7 +332,7 @@ func ParseConfig(args []string) (Options, error) {
 
 func validHelpTopic(topic string) bool {
 	switch topic {
-	case "analyze", "clean", "classify", "doctor", "tui", "diff":
+	case "analyze", "clean", "classify", "doctor", "tui", "diff", "rules", "rules-list", "rules-explain":
 		return true
 	default:
 		return false

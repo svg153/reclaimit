@@ -49,7 +49,7 @@ func TestUsageText_DiffTopic(t *testing.T) {
 
 func TestUsageText_RulesValidateTopic(t *testing.T) {
 	text := UsageText("rules-validate")
-	for _, want := range []string{"rules validate", "--rules-file", "without network access"} {
+	for _, want := range []string{"rules list", "rules explain PATH", "rules validate", "--rules-file", "without network access"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("expected rules help to contain %q, got:\n%s", want, text)
 		}

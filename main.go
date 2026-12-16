@@ -2,6 +2,7 @@ package reclaimit
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -52,6 +53,32 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			return exitf(stderr, "error: writing validation result: %v\n", err)
 		}
 		return 0
+	}
+	if cfg.Command == "rules-list" || cfg.Command == "rules-explain" {
+		if cfg.Anonymous {
+			return exitf(stderr, "error: rules output does not support --anonymous yet\n")
+		}
+		catalog := scanner.BuiltInRuleCatalog()
+		if cfg.RulesFile != "" {
+			catalog, err = scanner.LoadUserRulePack(cfg.RulesFile)
+			if err != nil {
+				return exitf(stderr, "error: %v\n", err)
+			}
+		}
+		var output string
+		if cfg.Command == "rules-list" {
+			output, err = renderRuleList(scanner.ListRules(catalog), cfg.Format)
+		} else {
+			var explanation scanner.RuleExplanation
+			explanation, err = scanner.ExplainRulePath(ctx, cfg.RulePath, cfg.Root, catalog)
+			if err == nil {
+				output, err = renderRuleExplanation(explanation, cfg.Format)
+			}
+		}
+		if err != nil {
+			return exitf(stderr, "error: %v\n", err)
+		}
+		return writeOutput(stdout, stderr, cfg.OutFile, output)
 	}
 	if cfg.Command == "doctor" {
 		report := doctor.Run(doctor.Options{
@@ -282,6 +309,41 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	}
 
 	return writeOutput(stdout, stderr, cfg.OutFile, output)
+}
+
+func renderRuleList(report scanner.RuleListReport, format string) (string, error) {
+	if format == "json" {
+		data, err := json.MarshalIndent(report, "", "  ")
+		if err != nil {
+			return "", fmt.Errorf("encode rule list: %w", err)
+		}
+		return string(data) + "\n", nil
+	}
+	var output strings.Builder
+	fmt.Fprintf(&output, "Rule catalog v%d (%d rules)\n", report.RuleCatalogVersion, len(report.Rules))
+	for _, rule := range report.Rules {
+		fmt.Fprintf(&output, "  %-24s %-6s %s\n", rule.ID, rule.RiskLevel, rule.Display)
+	}
+	return output.String(), nil
+}
+
+func renderRuleExplanation(explanation scanner.RuleExplanation, format string) (string, error) {
+	if format == "json" {
+		data, err := json.MarshalIndent(explanation, "", "  ")
+		if err != nil {
+			return "", fmt.Errorf("encode rule explanation: %w", err)
+		}
+		return string(data) + "\n", nil
+	}
+	var output strings.Builder
+	fmt.Fprintf(&output, "Rule catalog v%d\nPath: %s\nOutcome: %s\nReason: %s\n", explanation.RuleCatalogVersion, explanation.Path, explanation.Outcome, explanation.Reason)
+	if explanation.Matched {
+		fmt.Fprintf(&output, "Rule: %s (%s; risk %s)\nEvidence satisfied: %t\n", explanation.RuleID, explanation.Display, explanation.RiskLevel, explanation.EvidenceSatisfied)
+		evidence := explanation.Evidence
+		fmt.Fprintf(&output, "Evidence requirements: parent any=%v all=%v none=%v; child any=%v all=%v none=%v; untracked=%t; exclude ignored=%t\n",
+			evidence.ParentAny, evidence.ParentAll, evidence.ParentNone, evidence.ChildAny, evidence.ChildAll, evidence.ChildNone, evidence.RequireUntracked, evidence.ExcludeIgnored)
+	}
+	return output.String(), nil
 }
 
 func toScannerOpts(cfg cli.Options) scanner.AnalyzeOptions {

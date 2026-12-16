@@ -33,12 +33,14 @@ filesystem. Anonymous reports retain aggregate comparisons but omit path-level
 candidate changes.
 `
 	}
-	if topic == "rules-validate" || topic == "rules" {
+	if topic == "rules-validate" || topic == "rules" || topic == "rules-list" || topic == "rules-explain" {
 		return `Usage:
+  reclaimit rules list [--rules-file PACK.json] [--format plain|json]
+  reclaimit rules explain PATH [--root DIR] [--rules-file PACK.json] [--format plain|json]
   reclaimit rules validate --rules-file PACK.json
 
-Validates one explicitly selected local JSON rule pack without network access
-or executable hooks. Invalid packs are rejected completely.
+Lists rules and explains path matches/exclusions using project, Git, and safety evidence. Packs require explicit --rules-file and
+load without network access or hooks.
 `
 	}
 	if topic == "classify" {

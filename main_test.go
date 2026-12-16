@@ -115,6 +115,72 @@ func TestRunCleanRejectsInvalidRulePackBeforeDeletion(t *testing.T) {
 	}
 }
 
+func TestRunRulesListJSONAndPlain(t *testing.T) {
+	_, _, packPath := cleanRulePackFixture(t)
+	var stdout, stderr bytes.Buffer
+	runRulesOK(t, []string{"rules", "list", "--rules-file", packPath, "--format", "json"}, &stdout, &stderr)
+	var listing scanner.RuleListReport
+	if err := json.Unmarshal(stdout.Bytes(), &listing); err != nil || listing.RuleCatalogVersion != scanner.RuleCatalogVersion {
+		t.Fatalf("catalog version or JSON invalid: %+v %v", listing, err)
+	}
+	found := false
+	for _, rule := range listing.Rules {
+		found = found || (rule.ID == "custom-generated" && rule.RiskLevel == scanner.RiskReview && len(rule.Evidence.ParentAny) > 0)
+	}
+	if !found {
+		t.Fatal("custom rule list omitted review risk or evidence")
+	}
+	stdout.Reset()
+	runRulesOK(t, []string{"rules", "list", "--rules-file", packPath}, &stdout, &stderr)
+	if !strings.Contains(stdout.String(), "custom-generated") || !strings.Contains(stdout.String(), "Rule catalog v1") {
+		t.Fatalf("plain rule list omitted catalog or custom rule: %s", stdout.String())
+	}
+	if Run([]string{"rules", "list", "--rules-file", packPath + ".missing"}, &stdout, &stderr) == 0 || !strings.Contains(stderr.String(), packPath) {
+		t.Fatalf("invalid pack error omitted source path: %q", stderr.String())
+	}
+	if Run([]string{"rules", "list", "--rules-file", packPath, "--anonymous"}, &stdout, &stderr) == 0 || !strings.Contains(stderr.String(), "--anonymous") {
+		t.Fatalf("rules list must reject anonymous output until redaction is implemented: %q", stderr.String())
+	}
+}
+
+func TestRunRulesExplainJSONAndPlainOutcomes(t *testing.T) {
+	for _, matched := range []bool{true, false} {
+		root, target, packPath := cleanRulePackFixture(t)
+		if !matched {
+			if err := os.Remove(filepath.Join(filepath.Dir(target), "go.mod")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var stdout, stderr bytes.Buffer
+		args := []string{"rules", "explain", target, "--root", root, "--rules-file", packPath, "--format", "json"}
+		runRulesOK(t, args, &stdout, &stderr)
+		var explanation scanner.RuleExplanation
+		if err := json.Unmarshal(stdout.Bytes(), &explanation); err != nil {
+			t.Fatal(err)
+		}
+		wantOutcome := map[bool]string{true: "candidate", false: "excluded"}[matched]
+		if explanation.RuleCatalogVersion != scanner.RuleCatalogVersion || !explanation.Matched || explanation.EvidenceSatisfied != matched || explanation.Outcome != wantOutcome || explanation.Reason == "" {
+			t.Fatalf("unexpected explanation: %+v", explanation)
+		}
+		if matched {
+			stdout.Reset()
+			if Run([]string{"rules", "explain", target, "--root", root, "--rules-file", packPath}, &stdout, &stderr) != 0 {
+				t.Fatal(stderr.String())
+			}
+			if !strings.Contains(stdout.String(), "Evidence satisfied: true") || !strings.Contains(stdout.String(), "Evidence requirements: parent any=[go.mod]") || !strings.Contains(stdout.String(), "untracked=true; exclude ignored=true") {
+				t.Fatal(stdout.String())
+			}
+		}
+	}
+}
+
+func runRulesOK(t *testing.T, args []string, stdout, stderr *bytes.Buffer) {
+	t.Helper()
+	if code := Run(args, stdout, stderr); code != 0 {
+		t.Fatalf("Run(%v) returned %d: %s", args, code, stderr.String())
+	}
+}
+
 func cleanRulePackFixture(t *testing.T) (root, target, packPath string) {
 	t.Helper()
 	root = t.TempDir()
