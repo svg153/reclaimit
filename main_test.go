@@ -506,6 +506,9 @@ func TestRun_HelpTopic(t *testing.T) {
 	if code != 0 {
 		t.Errorf("expected exit 0, got %d", code)
 	}
+	if !strings.Contains(buf.String(), "-format plain|markdown|json|sarif") {
+		t.Errorf("analyze help does not list SARIF output: %s", buf.String())
+	}
 }
 
 func TestRun_RulesValidate(t *testing.T) {
