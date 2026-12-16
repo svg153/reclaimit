@@ -13,16 +13,14 @@ import (
 	"github.com/svg153/reclaimit/internal/scanner"
 )
 
-const (
-	maxScanEntries        int64 = 20_000
-	maxScanDepth                = 20
-	maxScanWorkers              = 4
-	maxListItems                = 100
-	maxCategories               = 32
-	maxResponseBytes            = 32 * 1024
-	maxStructuredBytes          = (maxResponseBytes - 2048) / 3
-	maxListPathBytes            = 64
-)
+const maxScanEntries int64 = 20_000
+const maxScanDepth = 20
+const maxScanWorkers = 4
+const maxListItems = 100
+const maxCategories = 32
+const maxResponseBytes = 32 * 1024
+const maxStructuredBytes = (maxResponseBytes - 2048) / 3
+const maxListPathBytes = 64
 
 type overviewInput struct{}
 type listInput struct{}
