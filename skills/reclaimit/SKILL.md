@@ -26,7 +26,7 @@ Use this skill when a user asks to inspect developer disk usage, classify Git wo
 | Inspect a workspace | `reclaimit analyze --root <workspace>` |
 | Classify worktrees | `reclaimit classify --root <workspace>`; add `--verify-remote` only when the user accepts a read-only network query |
 | Compare saved JSON reports | `reclaimit diff BEFORE.json AFTER.json` |
-| Prepare cleanup for review | Export a plan, inspect it, then run `reclaimit clean --root <workspace> --plan PLAN.json --dry-run` |
+| Prepare cleanup for review | Run `reclaimit analyze --root <workspace> --export-plan PLAN.json`, inspect the private plan, then run `reclaimit clean --root <workspace> --plan PLAN.json --dry-run` |
 | Apply a reviewed plan | Show the exact plan and dry-run results; use `--yes` only after the user explicitly approves applying that plan |
 
 ## Execution Steps
