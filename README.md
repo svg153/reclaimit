@@ -249,6 +249,10 @@ in plain-text, Markdown, and JSON cleanup results.
 
 Deletion is still irreversible and cannot be transactional on a normal filesystem. Review the dry run, keep backups for valuable data, and avoid running cleanup against paths you do not understand.
 
+## Agent skill
+
+Install the portable ReclaimIt end-user skill manually for Copilot, Codex, Claude, or a compatible agent. It guides read-only inspection and reviewed cleanup plans; installing it does not install or run ReclaimIt. See [manual installation and removal](docs/user-skill-installation.md) and the [synthetic prompt evaluations](skills/reclaimit/evals.md).
+
 ## Build and contribute
 
 ```bash
