@@ -116,3 +116,28 @@ The built-in evidence primitive `parent_file_extensions` recognizes variable-
 named project manifests without globs. It is also available to explicit user
 packs only for a fixed allowlist of project extensions and cannot bypass the
 normal untracked/non-ignored checks.
+
+## R05 pinned agent path candidates
+
+The following paths were read from Poo's pinned `rules/core/ai.toml` blob
+(`3dce6f0211b9b14503b6226a8842b114d4865b3a`) and `mod.toml` at commit
+`1ba30a6f224f19b4c3973a2d03a6becfdf1bc4dc`. They are candidate locations,
+not imported policy: ReclaimIt keeps state paths opt-in, caches review-only,
+and the #145 classifier strictly read-only.
+
+| Vendor | Worktree root candidates | Session/state candidates | Cache/version candidates |
+| --- | --- | --- | --- |
+| Copilot | `~/.copilot/copilot-worktrees` (existing) | `~/.copilot/session-state`, `~/.copilot/history-session-state` | `~/.copilot/pkg/universal` versions require active-link resolution |
+| Codex | `~/.codex/worktrees` (existing) | `~/.codex/sessions`, `~/.codex/archived_sessions`, state databases | `~/.codex/cache`, `~/.codex/plugins/cache`; app-server releases require active-link resolution |
+| Claude Code | `~/.claude/worktrees` | `~/.claude/projects`, `~/.claude/file-history` | `~/.claude/plugins/cache`; `~/.local/share/claude/versions` requires active-link resolution |
+| Cursor | `~/.cursor/worktrees` | `~/.cursor/chats`, `~/.cursor/projects`, `~/.cursor/ai-tracking` | VS Code-family `Cursor/CachedExtensionVSIXs`; cursor-agent versions require active-link resolution |
+| OpenCode | `~/.opencode/worktrees`, `~/.local/share/opencode/worktree` | `~/.local/share/opencode/storage`, `snapshot`, and `opencode.db` | `~/.cache/opencode` |
+
+R05 PR A accepts only the listed worktree/session suffixes and exact cache
+locations. Worktree/session IDs remain opt-in. Pinned version directories are
+not candidates until the read-only version inventory proves which entry is
+active; missing, dangling, or ambiguous pointers keep every version. Do not
+match adjacent home directories, source checkouts, credentials, prompts, or
+whole agent roots. Poo's cache claims are not treated as vendor documentation;
+the accepted catalog metadata records their source and rebuild cost as review
+guidance, never as deletion authorization.

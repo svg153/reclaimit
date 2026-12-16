@@ -39,6 +39,10 @@ manifests retain their own schema and are revalidated against the current scan
 before use. Regeneration guidance is descriptive metadata and is never run by
 reclaimit.
 
+Built-in catalog version 2 records the R04 ecosystem-policy additions and R05
+agent-path rules. Cleanup plans carrying catalog version 1 are rejected; scan
+and export a fresh plan before cleanup.
+
 ### Risk levels
 
 - low: an exact, tool-owned disposable cache with strong evidence. It can appear in normal analysis.
@@ -75,6 +79,13 @@ metadata beside `CMakeCache.txt`; Terraform admits only `.terraform/providers`
 when Terraform source and `.terraform.lock.hcl` are present. The existing
 `js-build` classification for `build` remains stable. Terraform module source,
 state, backend metadata, and whole build directories are not candidates.
+
+Agent worktree and session roots are exact-path, opt-in categories. Balanced
+analysis excludes them by default; the `classify` command remains a separate,
+read-only Git-state check. Session history, prompts, credentials, databases,
+and workspace storage are user data. Versioned agent installations are not
+cleanup candidates until a read-only inventory can resolve and keep the active
+pointer; unknown or dangling pointers keep all versions.
 
 ### Generic artifact name without project evidence
 

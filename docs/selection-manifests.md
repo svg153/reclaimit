@@ -42,5 +42,9 @@ original root, missing or changed candidates, and unsupported category changes.
 Any mismatch aborts the complete plan before deletion begins. `--dry-run` is
 still non-destructive, while `--yes` is the explicit apply confirmation.
 
+Plans must also match the built-in rule catalog version recorded at scan time.
+Catalog version 2 includes the curated R04/R05 policy additions and rejects
+plans created with version 1; create and review a fresh plan from a new scan.
+
 Plans contain real filesystem paths and are written with owner-only permissions
 (`0600`); do not publish or attach them to public reports.

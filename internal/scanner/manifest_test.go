@@ -82,8 +82,9 @@ func TestReadCleanupPlanRejectsInvalidFiles(t *testing.T) {
 		"invalid-json":    `{`,
 		"old-schema":      `{"schema_version":1,"root":"/tmp","action":"delete"}`,
 		"bad-schema":      `{"schema_version":3,"root":"/tmp","action":"delete"}`,
-		"bad-action":      `{"schema_version":2,"rule_catalog_version":1,"root":"/tmp","action":"inspect"}`,
-		"missing-root":    `{"schema_version":2,"rule_catalog_version":1,"action":"delete"}`,
+		"bad-action":      `{"schema_version":2,"rule_catalog_version":2,"root":"/tmp","action":"inspect"}`,
+		"missing-root":    `{"schema_version":2,"rule_catalog_version":2,"action":"delete"}`,
+		"old-catalog":     `{"schema_version":2,"rule_catalog_version":1,"root":"/tmp","action":"delete"}`,
 		"missing-catalog": `{"schema_version":2,"root":"/tmp","action":"delete"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
