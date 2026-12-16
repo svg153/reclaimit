@@ -51,6 +51,51 @@ func TestAnalyzeFindsCandidatesAndGroupsByRepo(t *testing.T) {
 	}
 }
 
+func TestAnalyzeFindsNarrowEcosystemArtifacts(t *testing.T) {
+	root := t.TempDir()
+	fixtures := []struct {
+		marker    string
+		candidate string
+		filename  string
+	}{
+		{marker: "maven/pom.xml", candidate: "maven/target", filename: "classes/Example.class"},
+		{marker: "dotnet/Example.csproj", candidate: "dotnet/bin", filename: "Example.dll"},
+		{marker: "dotnet/Example.csproj", candidate: "dotnet/obj", filename: "project.assets.json"},
+		{marker: "cmake/CMakeCache.txt", candidate: "cmake/CMakeFiles", filename: "Makefile.cmake"},
+		{marker: "terraform/main.tf", candidate: "terraform/.terraform/providers", filename: "registry.example/provider"},
+		{marker: "terraform/.terraform.lock.hcl", candidate: "terraform/.terraform/providers", filename: "registry.example/provider"},
+		{marker: "generic/readme.txt", candidate: "generic/target", filename: "important.txt"},
+	}
+	for _, fixture := range fixtures {
+		mustWriteFile(t, filepath.Join(root, fixture.marker), "fixture")
+		mustWriteFile(t, filepath.Join(root, fixture.candidate, fixture.filename), strings.Repeat("x", 64))
+	}
+	mustWriteFile(t, filepath.Join(root, "terraform", ".terraform", "modules", "module.tf"), "source")
+
+	report, err := AnalyzeWithOptions("analyze", AnalyzeOptions{
+		Root: root, GroupMode: "depth", GroupDepth: 1,
+		TopFiles: 10, TopGroups: 10, TopEntries: 10, MinCandidateSize: 1,
+	}, nil)
+	if err != nil {
+		t.Fatalf("Analyze returned error: %v", err)
+	}
+	found := make(map[string]bool)
+	for _, candidate := range report.Candidates {
+		found[candidate.CategoryKey+":"+filepath.Base(candidate.Path)] = true
+		if candidate.RiskLevel != RiskReview {
+			t.Errorf("ecosystem candidate risk = %q, want review: %+v", candidate.RiskLevel, candidate)
+		}
+	}
+	for _, key := range []string{"maven-target:target", "dotnet-build-output:bin", "dotnet-build-output:obj", "cmake-generated-metadata:CMakeFiles", "terraform-provider-cache:providers"} {
+		if !found[key] {
+			t.Errorf("missing expected ecosystem candidate %q; got %v", key, found)
+		}
+	}
+	if found["rust-target:target"] || found["terraform-provider-cache:modules"] {
+		t.Fatalf("generic target or Terraform modules were admitted: %v", found)
+	}
+}
+
 func TestAnalyzeUsesExplicitUserRulePackWithSafeEvidence(t *testing.T) {
 	for _, test := range []struct {
 		name       string

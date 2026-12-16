@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 func builtInRuleByID(id string) (Rule, bool) {
@@ -20,14 +21,21 @@ func hasCategoryEvidenceInCatalog(ctx context.Context, path, category, root stri
 	if !ok || !ruleNeedsEvidence(rule.Evidence) {
 		return true
 	}
+	if !hasProjectMarkerEvidence(path, root, rule.Evidence) {
+		return false
+	}
+	return evidenceIsUntracked(ctx, path, filepath.Dir(path), root, rule.Evidence)
+}
+
+func hasProjectMarkerEvidence(path, root string, evidence RuleEvidence) bool {
 	root = filepath.Clean(root)
-	childEvidence := evidenceGroupMatches(path, rule.Evidence.ChildAny, rule.Evidence.ChildAll, rule.Evidence.ChildNone)
-	if childEvidence && len(rule.Evidence.ChildAny)+len(rule.Evidence.ChildAll) > 0 {
-		return evidenceIsUntracked(ctx, path, filepath.Dir(path), root, rule.Evidence)
+	childEvidence := evidenceGroupMatches(path, evidence.ChildAny, evidence.ChildAll, evidence.ChildNone)
+	if childEvidence && len(evidence.ChildAny)+len(evidence.ChildAll) > 0 {
+		return true
 	}
 	for directory := filepath.Dir(path); ; directory = filepath.Dir(directory) {
-		if evidenceGroupMatches(directory, rule.Evidence.ParentAny, rule.Evidence.ParentAll, rule.Evidence.ParentNone) && len(rule.Evidence.ParentAny)+len(rule.Evidence.ParentAll) > 0 {
-			return evidenceIsUntracked(ctx, path, directory, root, rule.Evidence)
+		if evidenceGroupMatchesWithExtensions(directory, evidence.ParentAny, evidence.ParentAll, evidence.ParentNone, evidence.ParentFileExtensions) && len(evidence.ParentAny)+len(evidence.ParentAll)+len(evidence.ParentFileExtensions) > 0 {
+			return true
 		}
 		if directory == root || filepath.Dir(directory) == directory {
 			return false
@@ -41,10 +49,14 @@ func categoryRequiresEvidence(category string) bool {
 }
 
 func ruleNeedsEvidence(evidence RuleEvidence) bool {
-	return len(evidence.ParentAny)+len(evidence.ParentAll)+len(evidence.ChildAny)+len(evidence.ChildAll) > 0
+	return len(evidence.ParentAny)+len(evidence.ParentAll)+len(evidence.ParentFileExtensions)+len(evidence.ChildAny)+len(evidence.ChildAll) > 0
 }
 
 func evidenceGroupMatches(directory string, any, all, none []string) bool {
+	return evidenceGroupMatchesWithExtensions(directory, any, all, none, nil)
+}
+
+func evidenceGroupMatchesWithExtensions(directory string, any, all, none, extensions []string) bool {
 	for _, marker := range none {
 		if regularFileExists(filepath.Join(directory, marker)) {
 			return false
@@ -67,7 +79,31 @@ func evidenceGroupMatches(directory string, any, all, none []string) bool {
 			return false
 		}
 	}
-	return len(any)+len(all) > 0
+	if len(extensions) > 0 {
+		entries, err := os.ReadDir(directory)
+		if err != nil {
+			return false
+		}
+		found := false
+		for _, entry := range entries {
+			if !entry.Type().IsRegular() {
+				continue
+			}
+			for _, extension := range extensions {
+				if strings.EqualFold(filepath.Ext(entry.Name()), extension) {
+					found = true
+					break
+				}
+			}
+			if found {
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return len(any)+len(all)+len(extensions) > 0
 }
 
 func regularFileExists(path string) bool {

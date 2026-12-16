@@ -10,20 +10,21 @@ import (
 
 func TestLoadUserRulePackRejectsInvalidPackWithoutPartialRules(t *testing.T) {
 	cases := map[string]string{
-		"invalid json":           `{`,
-		"trailing json":          `{"version":1,"rules":[{}]} {}`,
-		"unknown fields":         `{"version":1,"unexpected":true,"rules":[{}]}`,
-		"unsupported schema":     `{"version":2,"rules":[{"id":"user-cache"}]}`,
-		"empty pack":             `{"version":1,"rules":[]}`,
-		"duplicate IDs":          `{"version":1,"rules":[{"id":"user-cache"},{"id":"user-cache"}]}`,
-		"built-in collision":     `{"version":1,"rules":[{"id":"rust-target"}]}`,
-		"unsafe glob":            `{"version":1,"rules":[{"id":"user-cache","display":"cache","description":"cache","safety_note":"review first","risk_level":"review","cost":"medium","regeneration":"tool recreates it","provenance":"local pack","match":{"directory_names":["cache*"],"parent_any":["package.json"]}}]}`,
-		"file extension matcher": `{"version":1,"rules":[{"id":"user-cache","display":"cache","description":"cache","safety_note":"review first","risk_level":"review","cost":"medium","regeneration":"tool recreates it","provenance":"local pack","match":{"file_extensions":[".cache"]},"evidence":{"parent_any":["package.json"]}}]}`,
-		"risk downgrade":         `{"version":1,"rules":[{"id":"user-cache","display":"cache","description":"cache","safety_note":"review first","risk_level":"low","cost":"medium","regeneration":"tool recreates it","provenance":"local pack","match":{"directory_names":["cache"]},"evidence":{"parent_any":["package.json"]}}]}`,
-		"missing evidence":       `{"version":1,"rules":[{"id":"user-cache","display":"cache","description":"cache","safety_note":"review first","risk_level":"review","cost":"medium","regeneration":"tool recreates it","provenance":"local pack","match":{"directory_names":["cache"]}}]}`,
-		"unsafe project marker":  `{"version":1,"rules":[{"id":"user-cache","display":"cache","description":"cache","safety_note":"review first","risk_level":"review","cost":"medium","regeneration":"tool recreates it","provenance":"local pack","match":{"directory_names":["cache"]},"evidence":{"parent_any":["id_rsa"]}}]}`,
-		"child marker only":      `{"version":1,"rules":[{"id":"user-cache","display":"cache","description":"cache","safety_note":"review first","risk_level":"review","cost":"medium","regeneration":"tool recreates it","provenance":"local pack","match":{"directory_names":["cache"]},"evidence":{"child_any":["CACHEDIR.TAG"]}}]}`,
-		"invalid metadata":       `{"version":1,"rules":[{"id":"bad/id","display":"cache","description":"cache","safety_note":"review first","risk_level":"review","cost":"medium","regeneration":"tool recreates it","provenance":"local pack","match":{"directory_names":["cache"]},"evidence":{"parent_any":["package.json"]}}]}`,
+		"invalid json":             `{`,
+		"trailing json":            `{"version":1,"rules":[{}]} {}`,
+		"unknown fields":           `{"version":1,"unexpected":true,"rules":[{}]}`,
+		"unsupported schema":       `{"version":2,"rules":[{"id":"user-cache"}]}`,
+		"empty pack":               `{"version":1,"rules":[]}`,
+		"duplicate IDs":            `{"version":1,"rules":[{"id":"user-cache"},{"id":"user-cache"}]}`,
+		"built-in collision":       `{"version":1,"rules":[{"id":"rust-target"}]}`,
+		"unsafe glob":              `{"version":1,"rules":[{"id":"user-cache","display":"cache","description":"cache","safety_note":"review first","risk_level":"review","cost":"medium","regeneration":"tool recreates it","provenance":"local pack","match":{"directory_names":["cache*"],"parent_any":["package.json"]}}]}`,
+		"file extension matcher":   `{"version":1,"rules":[{"id":"user-cache","display":"cache","description":"cache","safety_note":"review first","risk_level":"review","cost":"medium","regeneration":"tool recreates it","provenance":"local pack","match":{"file_extensions":[".cache"]},"evidence":{"parent_any":["package.json"]}}]}`,
+		"risk downgrade":           `{"version":1,"rules":[{"id":"user-cache","display":"cache","description":"cache","safety_note":"review first","risk_level":"low","cost":"medium","regeneration":"tool recreates it","provenance":"local pack","match":{"directory_names":["cache"]},"evidence":{"parent_any":["package.json"]}}]}`,
+		"missing evidence":         `{"version":1,"rules":[{"id":"user-cache","display":"cache","description":"cache","safety_note":"review first","risk_level":"review","cost":"medium","regeneration":"tool recreates it","provenance":"local pack","match":{"directory_names":["cache"]}}]}`,
+		"unsafe project marker":    `{"version":1,"rules":[{"id":"user-cache","display":"cache","description":"cache","safety_note":"review first","risk_level":"review","cost":"medium","regeneration":"tool recreates it","provenance":"local pack","match":{"directory_names":["cache"]},"evidence":{"parent_any":["id_rsa"]}}]}`,
+		"unsafe project extension": `{"version":1,"rules":[{"id":"user-cache","display":"cache","description":"cache","safety_note":"review first","risk_level":"review","cost":"medium","regeneration":"tool recreates it","provenance":"local pack","match":{"directory_names":["cache"]},"evidence":{"parent_file_extensions":[".secret"]}}]}`,
+		"child marker only":        `{"version":1,"rules":[{"id":"user-cache","display":"cache","description":"cache","safety_note":"review first","risk_level":"review","cost":"medium","regeneration":"tool recreates it","provenance":"local pack","match":{"directory_names":["cache"]},"evidence":{"child_any":["CACHEDIR.TAG"]}}]}`,
+		"invalid metadata":         `{"version":1,"rules":[{"id":"bad/id","display":"cache","description":"cache","safety_note":"review first","risk_level":"review","cost":"medium","regeneration":"tool recreates it","provenance":"local pack","match":{"directory_names":["cache"]},"evidence":{"parent_any":["package.json"]}}]}`,
 	}
 	for name, contents := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -50,7 +51,7 @@ func TestLoadUserRulePackAddsReviewOnlyLiteralRules(t *testing.T) {
 		ID: "team-cache", Display: "Team cache", Description: "Tool cache", SafetyNote: "Review before removal",
 		RiskLevel: RiskReview, Cost: "medium", Regeneration: "Recreated by the tool", Provenance: "local rule pack",
 		Match:    RuleMatch{DirectoryNames: []string{"tool-cache"}},
-		Evidence: RuleEvidence{ParentAny: []string{"package.json"}, RequireUntracked: true, ExcludeIgnored: true},
+		Evidence: RuleEvidence{ParentFileExtensions: []string{".csproj"}, RequireUntracked: true, ExcludeIgnored: true},
 	}}}
 	contents, err := json.Marshal(pack)
 	if err != nil {
@@ -68,7 +69,7 @@ func TestLoadUserRulePackAddsReviewOnlyLiteralRules(t *testing.T) {
 		t.Fatalf("effective catalog version/rule count = %d/%d", catalog.Version, len(catalog.Rules))
 	}
 	rule, ok := ruleByID(catalog, "team-cache")
-	if !ok || rule.RiskLevel != RiskReview || !rule.Evidence.RequireUntracked || !rule.Evidence.ExcludeIgnored {
+	if !ok || rule.RiskLevel != RiskReview || !rule.Evidence.RequireUntracked || !rule.Evidence.ExcludeIgnored || !slices.Contains(rule.Evidence.ParentFileExtensions, ".csproj") {
 		t.Fatalf("custom rule did not retain review/evidence floor: %+v", rule)
 	}
 }
@@ -100,14 +101,15 @@ func TestValidateRuleCatalogRejectsUnsafeRules(t *testing.T) {
 
 func TestValidateRuleCatalogRejectsInvalidMetadataAndPaths(t *testing.T) {
 	cases := map[string]func(*Rule){
-		"unsafe absolute path": func(r *Rule) { r.Match = RuleMatch{ExactPaths: []RulePath{{OS: "windows", Path: `C:\Users\..\cache`}}} },
-		"invalid OS selector":  func(r *Rule) { r.Match = RuleMatch{PathSuffixes: []RulePath{{OS: "plan9", Path: "cache"}}} },
-		"malformed extension":  func(r *Rule) { r.Match = RuleMatch{FileExtensions: []string{"*.tmp"}} },
-		"unsafe artifact name": func(r *Rule) { r.Match = RuleMatch{DirectoryNames: []string{"../cache"}} },
-		"missing matcher":      func(r *Rule) { r.Match = RuleMatch{} },
-		"unsupported risk":     func(r *Rule) { r.RiskLevel = "delete" },
-		"unsupported cost":     func(r *Rule) { r.Cost = "unknown" },
-		"missing provenance":   func(r *Rule) { r.Provenance = "" },
+		"unsafe absolute path":       func(r *Rule) { r.Match = RuleMatch{ExactPaths: []RulePath{{OS: "windows", Path: `C:\Users\..\cache`}}} },
+		"invalid OS selector":        func(r *Rule) { r.Match = RuleMatch{PathSuffixes: []RulePath{{OS: "plan9", Path: "cache"}}} },
+		"malformed extension":        func(r *Rule) { r.Match = RuleMatch{FileExtensions: []string{"*.tmp"}} },
+		"unsafe artifact name":       func(r *Rule) { r.Match = RuleMatch{DirectoryNames: []string{"../cache"}} },
+		"malformed parent extension": func(r *Rule) { r.Evidence.ParentFileExtensions = []string{"csproj"} },
+		"missing matcher":            func(r *Rule) { r.Match = RuleMatch{} },
+		"unsupported risk":           func(r *Rule) { r.RiskLevel = "delete" },
+		"unsupported cost":           func(r *Rule) { r.Cost = "unknown" },
+		"missing provenance":         func(r *Rule) { r.Provenance = "" },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {

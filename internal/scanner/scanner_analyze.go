@@ -410,7 +410,7 @@ func (sc *scanContext) inspect(ctx context.Context, task scanTask) scanInspectio
 	if info.IsDir() {
 		inspection.isDirectory = true
 		inspection.summary.modifiedAt = info.ModTime()
-		inspection.dirCategory, inspection.dirIsCandidate = MatchDirectoryForCatalog(task.path, sc.opts.Catalog)
+		inspection.dirCategory, inspection.dirIsCandidate = MatchDirectoryWithEvidence(task.path, sc.opts.Root, sc.opts.Catalog)
 		inspection.nextInCandidate = task.inCandidateDir || inspection.dirIsCandidate
 		inspection.entries, inspection.err = sc.operations.readDir(task.path)
 		if filepath.Base(task.path) == ".git" {

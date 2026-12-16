@@ -56,7 +56,7 @@ func LoadUserRulePack(path string) (RuleCatalog, error) {
 		if len(rule.Match.FileExtensions)+len(rule.Match.ExactPaths)+len(rule.Match.PathSuffixes)+len(rule.Match.Globs) > 0 {
 			return RuleCatalog{}, fmt.Errorf("user rule %q may only match literal directory and file names", rule.ID)
 		}
-		if !hasSafeProjectMarker(rule.Evidence.ParentAny, rule.Evidence.ParentAll) {
+		if !hasSafeProjectMarker(rule.Evidence.ParentAny, rule.Evidence.ParentAll, rule.Evidence.ParentFileExtensions) {
 			return RuleCatalog{}, fmt.Errorf("user rule %q requires a recognized project manifest marker", rule.ID)
 		}
 		rule.Evidence.RequireUntracked = true
@@ -75,9 +75,15 @@ func LoadUserRulePack(path string) (RuleCatalog, error) {
 	return effective, nil
 }
 
-func hasSafeProjectMarker(parentAny, parentAll []string) bool {
+func hasSafeProjectMarker(parentAny, parentAll, parentFileExtensions []string) bool {
 	for _, marker := range append(append([]string(nil), parentAny...), parentAll...) {
 		if isProjectMarker(marker) {
+			return true
+		}
+	}
+	for _, extension := range parentFileExtensions {
+		switch extension {
+		case ".csproj", ".fsproj", ".vbproj", ".sln", ".slnx", ".tf":
 			return true
 		}
 	}
