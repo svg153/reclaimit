@@ -48,6 +48,8 @@ type Options struct {
 	SelectionImport   string
 	PlanExport        string
 	PlanImport        string
+	TargetFreeBytes   int64
+	TargetFreeSet     bool
 	OutFile           string
 	IgnoreFile        string
 	RulesFile         string
@@ -203,6 +205,8 @@ func ParseConfig(args []string) (Options, error) {
 	fs.StringVar(&cfg.SelectionExport, "export-selection", "", "write the reviewed selection to a versioned JSON manifest")
 	fs.StringVar(&cfg.SelectionImport, "import-selection", "", "load and validate a versioned JSON selection manifest")
 	fs.StringVar(&cfg.PlanExport, "export-plan", "", "write a reviewed cleanup plan for a later dry run or apply")
+	targetFreeBytes := int64(-1 << 63)
+	fs.Int64Var(&targetFreeBytes, "target-free-bytes", -1<<63, "plan candidates to reach this available free-space target (requires --export-plan)")
 	fs.StringVar(&cfg.PlanImport, "plan", "", "load and validate a cleanup plan for clean")
 	fs.BoolVar(&cfg.Yes, "yes", false, "confirm destructive cleanup when using clean")
 	fs.StringVar(&cfg.LogLevel, "log-level", cfg.LogLevel, "log verbosity sent to stderr: debug, info, warn or error")
@@ -231,6 +235,13 @@ func ParseConfig(args []string) (Options, error) {
 	if fs.NArg() > 0 {
 		return cfg, fmt.Errorf("unexpected positional arguments: %q", strings.Join(fs.Args(), " "))
 	}
+	if targetFreeBytes < 0 && targetFreeBytes != -1<<63 {
+		return cfg, errors.New("--target-free-bytes must be non-negative")
+	}
+	if targetFreeBytes >= 0 {
+		cfg.TargetFreeBytes = targetFreeBytes
+		cfg.TargetFreeSet = true
+	}
 
 	cfg.IncludeCategories = append(cfg.IncludeCategories, includeCategories...)
 	cfg.ExcludeCategories = append(cfg.ExcludeCategories, excludeCategories...)
@@ -244,6 +255,9 @@ func ParseConfig(args []string) (Options, error) {
 	}
 	if cfg.PlanImport != "" && cfg.Command != "clean" {
 		return cfg, errors.New("--plan is only supported with clean")
+	}
+	if cfg.TargetFreeSet && (cfg.Command != "analyze" || cfg.PlanExport == "") {
+		return cfg, errors.New("--target-free-bytes requires analyze and --export-plan")
 	}
 	if cfg.Command == "rules-validate" && cfg.RulesFile == "" {
 		return cfg, errors.New("rules validate requires --rules-file")

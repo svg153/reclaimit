@@ -344,6 +344,38 @@ func TestRenderReportRejectsUnknownFormat(t *testing.T) {
 	}
 }
 
+func TestRenderTargetPlanSummary(t *testing.T) {
+	report := scanner.Report{
+		Root:           "/tmp/workspace",
+		AvailableBytes: 100,
+		TargetPlan: &scanner.TargetPlanSummary{
+			CurrentAvailableBytes: 100,
+			TargetAvailableBytes:  110,
+			RequiredReclaimBytes:  10,
+			EstimatedReclaimBytes: 4,
+			UnmetTargetBytes:      6,
+		},
+	}
+	plain, err := RenderReport(report, "plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plain, "Target free capacity") || !strings.Contains(plain, "unmet 6 B") {
+		t.Fatalf("plain target summary missing: %s", plain)
+	}
+	encoded, err := RenderReport(report, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(encoded), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := decoded["target_plan"]; !ok {
+		t.Fatalf("JSON target summary missing: %s", encoded)
+	}
+}
+
 func TestRenderSelectionAndCleanupBranches(t *testing.T) {
 	groups := make([]scanner.GroupSummary, 9)
 	for i := range groups {

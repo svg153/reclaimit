@@ -89,6 +89,14 @@ func renderPlain(report scanner.Report) string {
 			report.FailedCleanCandidates,
 		)
 	}
+	if report.TargetPlan != nil {
+		fmt.Fprintf(&b, "\nTarget free capacity: %s requested, %s now; reclaim estimate %s; unmet %s\n",
+			humanizeBytes(report.TargetPlan.TargetAvailableBytes),
+			humanizeBytes(report.TargetPlan.CurrentAvailableBytes),
+			humanizeBytes(report.TargetPlan.EstimatedReclaimBytes),
+			humanizeBytes(report.TargetPlan.UnmetTargetBytes),
+		)
+	}
 	b.WriteString("\n\n")
 
 	b.WriteString("Largest direct children\n")
@@ -176,6 +184,10 @@ func renderMarkdown(report scanner.Report) string {
 			report.SkippedCleanCandidates,
 			report.FailedCleanCandidates,
 		)
+	}
+	if report.TargetPlan != nil {
+		fmt.Fprintf(&b, "- **Free capacity target:** %s requested; %s available now\n", humanizeBytes(report.TargetPlan.TargetAvailableBytes), humanizeBytes(report.TargetPlan.CurrentAvailableBytes))
+		fmt.Fprintf(&b, "- **Target plan:** estimates %s reclaimed; %s remains unmet\n", humanizeBytes(report.TargetPlan.EstimatedReclaimBytes), humanizeBytes(report.TargetPlan.UnmetTargetBytes))
 	}
 	b.WriteString("\n")
 	b.WriteString(renderMarkdownSummary(report, selectionMode))
@@ -290,6 +302,7 @@ type jsonReport struct {
 	CleanIssues               []scanner.CleanIssue        `json:"clean_issues"`
 	SelectionMismatches       []scanner.SelectionMismatch `json:"selection_mismatches"`
 	InactiveProjects          []scanner.InactiveProject   `json:"inactive_projects"`
+	TargetPlan                *scanner.TargetPlanSummary  `json:"target_plan,omitempty"`
 	EntriesScanned            int64                       `json:"entries_scanned"`
 	EntriesSkipped            int64                       `json:"entries_skipped"`
 	TruncatedDirectories      int64                       `json:"truncated_directories"`
@@ -306,16 +319,18 @@ type jsonReport struct {
 }
 
 type jsonCandidate struct {
-	Category    string `json:"category"`
-	CategoryKey string `json:"category_key"`
-	Path        string `json:"path"`
-	Group       string `json:"group"`
-	Bytes       int64  `json:"bytes"`
-	Description string `json:"description"`
-	SafetyNote  string `json:"safety_note"`
-	RiskLevel   string `json:"risk_level"`
-	ModifiedAt  string `json:"modified_at"`
-	IsDir       bool   `json:"is_dir"`
+	Category         string `json:"category"`
+	CategoryKey      string `json:"category_key"`
+	Path             string `json:"path"`
+	Group            string `json:"group"`
+	Bytes            int64  `json:"bytes"`
+	Description      string `json:"description"`
+	SafetyNote       string `json:"safety_note"`
+	RiskLevel        string `json:"risk_level"`
+	ActivityState    string `json:"activity_state,omitempty"`
+	RegenerationCost string `json:"regeneration_cost,omitempty"`
+	ModifiedAt       string `json:"modified_at"`
+	IsDir            bool   `json:"is_dir"`
 }
 
 func renderJSON(report scanner.Report) string {
@@ -325,16 +340,18 @@ func renderJSON(report scanner.Report) string {
 	}
 	jc := func(c scanner.Candidate) jsonCandidate {
 		return jsonCandidate{
-			Category:    c.Category,
-			CategoryKey: c.CategoryKey,
-			Path:        c.Path,
-			Group:       c.Group,
-			Bytes:       c.Bytes,
-			Description: c.Description,
-			SafetyNote:  candidateSafetyNote(c),
-			RiskLevel:   candidateRiskLevel(c),
-			ModifiedAt:  c.ModifiedAt.Format(time.RFC3339),
-			IsDir:       c.IsDir,
+			Category:         c.Category,
+			CategoryKey:      c.CategoryKey,
+			Path:             c.Path,
+			Group:            c.Group,
+			Bytes:            c.Bytes,
+			Description:      c.Description,
+			SafetyNote:       candidateSafetyNote(c),
+			RiskLevel:        candidateRiskLevel(c),
+			ActivityState:    string(c.ActivityState),
+			RegenerationCost: string(c.RegenerationCost),
+			ModifiedAt:       c.ModifiedAt.Format(time.RFC3339),
+			IsDir:            c.IsDir,
 		}
 	}
 	jr := jsonReport{
@@ -355,6 +372,7 @@ func renderJSON(report scanner.Report) string {
 		CleanIssues:               report.CleanIssues,
 		SelectionMismatches:       report.SelectionMismatches,
 		InactiveProjects:          report.InactiveProjects,
+		TargetPlan:                report.TargetPlan,
 		EntriesScanned:            report.EntriesScanned,
 		EntriesSkipped:            report.EntriesSkipped,
 		TruncatedDirectories:      report.TruncatedDirectories,
