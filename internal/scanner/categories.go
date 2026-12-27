@@ -3,87 +3,68 @@ package scanner
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 )
 
-var categories = []Category{
-	newDirCategory("node-modules", "node_modules", "JavaScript dependencies that are safe to reinstall from lockfiles.", "node_modules"),
-	newDirCategory("python-venv", ".venv / venv", "Python virtual environments that can usually be recreated from requirements or pyproject files.", ".venv", "venv"),
-	newDirCategory("python-cache", "__pycache__", "Compiled Python caches that are regenerated automatically.", "__pycache__"),
-	newFileCategory("python-bytecode", "*.pyc", "Compiled Python bytecode files regenerated on demand.", ".pyc", ".pyo"),
-	newDirCategory("pytest-cache", ".pytest_cache", "Pytest execution cache that is safe to remove.", ".pytest_cache"),
-	newDirCategory("mypy-cache", ".mypy_cache", "Mypy cache that is safe to remove.", ".mypy_cache"),
-	newDirCategory("tox", ".tox", "Tox virtualenvs that can be recreated.", ".tox"),
-	reviewCategory(newDirCategory("js-build", "dist / build", "Build artifacts that can be regenerated from source.", "dist", "build")),
-	newDirCategory("rust-target", "target", "Rust build output that cargo rebuilds.", "target"),
-	newDirCategory("next-cache", ".next / .nuxt", "Frontend framework build caches.", ".next", ".nuxt"),
-	reviewCategory(newDirCategory("generic-cache", ".cache", "Generic caches. Review first because some tools keep useful offline assets here.", ".cache")),
-	newDirPathCategory("bun-cache", "~/.bun/install/cache", "Bun download cache. Packages are downloaded again when needed.", ".bun", "install", "cache"),
-	newDirPathCategory("pip-cache", "~/.cache/pip", "pip download and wheel cache. Packages are downloaded again when needed.", ".cache", "pip"),
-	reviewCategory(newDirPathCategory("pipx-data", "~/.local/pipx", "pipx-managed applications and environments. Removing this requires reinstalling those applications.", ".local", "pipx")),
-	newFileCategory("ds-store", ".DS_Store", "macOS desktop storage file that is regenerated automatically.", ".DS_Store"),
-	newDirCategory("spotlight-index", ".Spotlight-V100", "macOS Spotlight indexing database.", ".Spotlight-V100"),
-	reviewCategory(newDirCategory("macos-trash", ".Trashes", "macOS trash folder.", ".Trashes")),
-}
+var categories = categoriesFromCatalog(builtInCatalogData)
 
-func newDirCategory(key, display, description string, names ...string) Category {
-	dirNames := make(map[string]struct{}, len(names))
-	for _, name := range names {
-		dirNames[name] = struct{}{}
+func categoriesFromCatalog(catalog RuleCatalog) []Category {
+	categories := make([]Category, 0, len(catalog.Rules))
+	for _, rule := range catalog.Rules {
+		category := Category{Key: rule.ID, Display: rule.Display, Description: rule.Description, SafetyNote: rule.SafetyNote, RiskLevel: rule.RiskLevel, DirectoryNames: map[string]struct{}{}, DirectoryPaths: map[string]struct{}{}, FileExtensions: map[string]struct{}{}}
+		for _, name := range rule.Match.DirectoryNames {
+			category.DirectoryNames[name] = struct{}{}
+		}
+		for _, path := range append(append([]RulePath{}, rule.Match.ExactPaths...), rule.Match.PathSuffixes...) {
+			category.DirectoryPaths[filepath.Clean(filepath.FromSlash(path.Path))] = struct{}{}
+		}
+		for _, ext := range rule.Match.FileExtensions {
+			category.FileExtensions[ext] = struct{}{}
+		}
+		for _, name := range rule.Match.FileNames {
+			category.FileExtensions[name] = struct{}{}
+		}
+		categories = append(categories, category)
 	}
-	return Category{
-		Key:            key,
-		Display:        display,
-		Description:    description,
-		SafetyNote:     description,
-		RiskLevel:      RiskLow,
-		DirectoryNames: dirNames,
-		DirectoryPaths: map[string]struct{}{},
-		FileExtensions: map[string]struct{}{},
-	}
-}
-
-func newDirPathCategory(key, display, description string, pathParts ...string) Category {
-	return Category{
-		Key:            key,
-		Display:        display,
-		Description:    description,
-		SafetyNote:     description,
-		RiskLevel:      RiskLow,
-		DirectoryNames: map[string]struct{}{},
-		DirectoryPaths: map[string]struct{}{filepath.Join(pathParts...): {}},
-		FileExtensions: map[string]struct{}{},
-	}
-}
-
-func newFileCategory(key, display, description string, exts ...string) Category {
-	fileExts := make(map[string]struct{}, len(exts))
-	for _, ext := range exts {
-		fileExts[ext] = struct{}{}
-	}
-	return Category{
-		Key:            key,
-		Display:        display,
-		Description:    description,
-		SafetyNote:     description,
-		RiskLevel:      RiskLow,
-		DirectoryNames: map[string]struct{}{},
-		DirectoryPaths: map[string]struct{}{},
-		FileExtensions: fileExts,
-	}
-}
-
-func reviewCategory(category Category) Category {
-	category.RiskLevel = RiskReview
-	return category
+	return categories
 }
 
 func IncludeRiskProfile(category Category, profile string) bool {
-	if profile == "" || profile == "balanced" || profile == "expanded" {
-		return true
+	return EvaluatePolicy(PolicyInput{Risk: policyRisk(category.RiskLevel), Activity: ActivityUnknown, Cost: CostUnknown, Profile: legacyProfile(profile)}).Included
+}
+
+// IncludeCandidate combines the category include/exclude filters with the risk
+// profile. Opt-in categories never pass the profile filters on their own; they
+// are considered only when explicitly listed in the include set.
+func IncludeCandidate(category Category, includeSet, excludeSet map[string]struct{}, profile string) bool {
+	if !IncludeCategory(category.Key, includeSet, excludeSet) {
+		return false
 	}
-	return profile != "conservative" || category.RiskLevel == RiskLow
+	_, explicit := includeSet[category.Key]
+	decision := EvaluatePolicy(PolicyInput{Risk: policyRisk(category.RiskLevel), Activity: ActivityUnknown, Cost: CostUnknown, Profile: legacyProfile(profile), ExplicitlySelected: explicit})
+	return decision.Included
+}
+
+func policyRisk(value string) PolicyRisk {
+	switch value {
+	case RiskLow:
+		return PolicyRiskLow
+	case RiskReview:
+		return PolicyRiskReview
+	case RiskOptIn:
+		return PolicyRiskOptIn
+	default:
+		return PolicyRiskUnknown
+	}
+}
+
+func legacyProfile(value string) PolicyProfile {
+	if value == "" {
+		return ProfileBalanced
+	}
+	return PolicyProfile(value)
 }
 
 func validateRiskProfile(profile string) error {
@@ -108,6 +89,11 @@ func IncludeCategory(category string, includeSet, excludeSet map[string]struct{}
 
 // CategoryKeys returns the stable, sorted set accepted by category filters.
 func CategoryKeys() []string {
+	return CategoryKeysForCatalog(builtInCatalogData)
+}
+
+func CategoryKeysForCatalog(catalog RuleCatalog) []string {
+	categories := categoriesFromCatalog(catalog)
 	keys := make([]string, 0, len(categories))
 	for _, category := range categories {
 		keys = append(keys, category.Key)
@@ -117,7 +103,11 @@ func CategoryKeys() []string {
 }
 
 func validateCategoryFilters(include, exclude []string) error {
-	keys := CategoryKeys()
+	return validateCategoryFiltersForCatalog(include, exclude, builtInCatalogData)
+}
+
+func validateCategoryFiltersForCatalog(include, exclude []string, catalog RuleCatalog) error {
+	keys := CategoryKeysForCatalog(catalog)
 	known := ListToSet(keys)
 	for _, filter := range append(append([]string{}, include...), exclude...) {
 		if _, ok := known[filter]; !ok {
@@ -128,18 +118,81 @@ func validateCategoryFilters(include, exclude []string) error {
 }
 
 func MatchDirectory(path string) (Category, bool) {
-	name := filepath.Base(path)
-	for _, category := range categories {
-		if _, ok := category.DirectoryNames[name]; ok {
-			return category, true
-		}
-		for relativePath := range category.DirectoryPaths {
-			if hasPathSuffix(path, relativePath) {
-				return category, true
-			}
+	return MatchDirectoryForCatalog(path, builtInCatalogData)
+}
+
+func MatchDirectoryForCatalog(path string, catalog RuleCatalog) (Category, bool) {
+	for _, rule := range catalog.Rules {
+		if matchesDirectoryRule(rule, path) {
+			return categoryFromRule(rule), true
 		}
 	}
 	return Category{}, false
+}
+
+func MatchDirectoryWithEvidence(path, root string, catalog RuleCatalog) (Category, bool) {
+	var fallback Category
+	fallbackFound := false
+	for _, rule := range catalog.Rules {
+		if !matchesDirectoryRule(rule, path) {
+			continue
+		}
+		category := categoryFromRule(rule)
+		if !fallbackFound {
+			fallback = category
+			fallbackFound = true
+		}
+		if !ruleNeedsEvidence(rule.Evidence) || hasProjectMarkerEvidence(path, root, rule.Evidence) {
+			return category, true
+		}
+	}
+	return fallback, fallbackFound
+}
+
+func categoryFromRule(rule Rule) Category {
+	return categoriesFromCatalog(RuleCatalog{Version: RuleCatalogVersion, Rules: []Rule{rule}})[0]
+}
+
+func matchesDirectoryRule(rule Rule, path string) bool {
+	name := filepath.Base(path)
+	for _, directoryName := range rule.Match.DirectoryNames {
+		if name == directoryName {
+			return true
+		}
+	}
+	for _, exactPath := range rule.Match.ExactPaths {
+		if pathMatchesOS(exactPath.OS) && samePath(path, exactPath.Path) {
+			return true
+		}
+	}
+	for _, suffix := range rule.Match.PathSuffixes {
+		if pathMatchesOS(suffix.OS) && hasPathSuffix(path, suffix.Path) {
+			return true
+		}
+	}
+	return false
+}
+
+func categoryForRule(id string) Category {
+	for _, category := range categories {
+		if category.Key == id {
+			return category
+		}
+	}
+	return Category{}
+}
+
+func samePath(left, right string) bool {
+	left = filepath.Clean(left)
+	right = filepath.Clean(right)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(left, right)
+	}
+	return left == right
+}
+
+func pathMatchesOS(ruleOS string) bool {
+	return ruleOS == "any" || ruleOS == runtime.GOOS
 }
 
 func hasPathSuffix(path, suffix string) bool {
@@ -149,27 +202,21 @@ func hasPathSuffix(path, suffix string) bool {
 }
 
 func MatchFile(path string) (Category, bool) {
+	return MatchFileForCatalog(path, builtInCatalogData)
+}
+
+func MatchFileForCatalog(path string, catalog RuleCatalog) (Category, bool) {
 	ext := filepath.Ext(path)
 	name := filepath.Base(path)
-
-	// First: try case-insensitive extension match for real extensions (.pyc, .pyo, etc.)
-	for _, category := range categories {
-		if len(category.DirectoryNames) == 0 && len(category.DirectoryPaths) == 0 && len(category.FileExtensions) > 0 {
-			for catExt := range category.FileExtensions {
-				if ext != "" && len(ext) > 1 && strings.EqualFold(ext, catExt) {
-					return category, true
-				}
+	for _, rule := range catalog.Rules {
+		for _, fileName := range rule.Match.FileNames {
+			if name == fileName {
+				return categoryFromRule(rule), true
 			}
 		}
-	}
-
-	// Second: exact name match for dotfiles where Ext returns the full name (e.g., .DS_Store)
-	if ext == name && strings.HasPrefix(name, ".") {
-		for _, category := range categories {
-			if len(category.DirectoryNames) == 0 && len(category.DirectoryPaths) == 0 && len(category.FileExtensions) > 0 {
-				if _, ok := category.FileExtensions[ext]; ok {
-					return category, true
-				}
+		for _, extension := range rule.Match.FileExtensions {
+			if ext != "" && len(ext) > 1 && strings.EqualFold(ext, extension) {
+				return categoryFromRule(rule), true
 			}
 		}
 	}

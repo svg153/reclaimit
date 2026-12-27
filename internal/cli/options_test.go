@@ -173,6 +173,52 @@ func TestParseConfigDoctorCommand(t *testing.T) {
 	}
 }
 
+func TestParseConfigRulesValidateRequiresExplicitLocalFile(t *testing.T) {
+	cfg, err := ParseConfig([]string{"rules", "validate", "--rules-file", "team-rules.json"})
+	if err != nil {
+		t.Fatalf("ParseConfig() error = %v", err)
+	}
+	if cfg.Command != "rules-validate" || cfg.RulesFile != "team-rules.json" {
+		t.Fatalf("rules validate config = %+v", cfg)
+	}
+	if _, err := ParseConfig([]string{"rules", "validate"}); err == nil {
+		t.Fatal("rules validate without an explicit file should fail")
+	}
+}
+
+func TestParseConfigAllowsRulesFileForAnalyzeAndClean(t *testing.T) {
+	cfg, err := ParseConfig([]string{"analyze", "--rules-file", "team-rules.json"})
+	if err != nil {
+		t.Fatalf("ParseConfig analyze with rules file: %v", err)
+	}
+	if cfg.Command != "analyze" || cfg.RulesFile != "team-rules.json" {
+		t.Fatalf("analyze config = %+v", cfg)
+	}
+	cfg, err = ParseConfig([]string{"clean", "--rules-file", "team-rules.json"})
+	if err != nil {
+		t.Fatalf("ParseConfig clean with rules file: %v", err)
+	}
+	if cfg.Command != "clean" || cfg.RulesFile != "team-rules.json" {
+		t.Fatalf("clean config = %+v", cfg)
+	}
+	cfg, err = ParseConfig([]string{"rules", "list", "--rules-file", "team-rules.json"})
+	if err != nil || cfg.Command != "rules-list" || cfg.RulesFile != "team-rules.json" {
+		t.Fatalf("rules list config = %+v, error=%v", cfg, err)
+	}
+	cfg, err = ParseConfig([]string{"rules", "explain", "artifact", "--root", "."})
+	if err != nil || cfg.Command != "rules-explain" || cfg.RulePath != "artifact" {
+		t.Fatalf("rules explain config = %+v, error=%v", cfg, err)
+	}
+}
+
+func TestParseConfigRulesRejectsMissingOrUnsupportedSubcommands(t *testing.T) {
+	for _, args := range [][]string{{"rules"}, {"rules", "unknown"}, {"rules", "explain"}} {
+		if _, err := ParseConfig(args); err == nil {
+			t.Fatalf("ParseConfig(%q) should fail", args)
+		}
+	}
+}
+
 // TestParseConfigHelpFlags validates help flag parsing.
 func TestParseConfigHelpFlags(t *testing.T) {
 	cfg, err := ParseConfig([]string{"--help"})
@@ -514,5 +560,99 @@ func TestParseConfigCleanupPlanFlags(t *testing.T) {
 	}
 	if _, err := ParseConfig([]string{"analyze", "--plan", "plan.json"}); err == nil {
 		t.Fatal("expected --plan to require clean")
+	}
+}
+
+func TestParseConfigTargetFreeBytes(t *testing.T) {
+	cfg, err := ParseConfig([]string{"analyze", "--target-free-bytes", "0", "--export-plan", "target-plan.json"})
+	if err != nil {
+		t.Fatalf("ParseConfig target plan flags: %v", err)
+	}
+	if !cfg.TargetFreeSet || cfg.TargetFreeBytes != 0 || cfg.PlanExport != "target-plan.json" {
+		t.Fatalf("unexpected target plan options: %+v", cfg)
+	}
+	for _, args := range [][]string{
+		{"analyze", "--target-free-bytes", "1"},
+		{"clean", "--target-free-bytes", "1", "--export-plan", "target-plan.json"},
+		{"analyze", "--target-free-bytes", "-1", "--export-plan", "target-plan.json"},
+	} {
+		if _, err := ParseConfig(args); err == nil {
+			t.Errorf("ParseConfig(%v) unexpectedly succeeded", args)
+		}
+	}
+}
+
+// TestParseConfigClassifyCommand validates classify command parsing.
+func TestParseConfigClassifyCommand(t *testing.T) {
+	root := t.TempDir()
+	cfg, err := ParseConfig([]string{"classify", "--root", root, "--format", "json", "--workers", "4", "--out", "report.json"})
+	if err != nil {
+		t.Fatalf("ParseConfig classify: %v", err)
+	}
+	if cfg.Command != "classify" || cfg.Format != "json" || cfg.Workers != 4 || cfg.OutFile != "report.json" {
+		t.Fatalf("unexpected classify config: %+v", cfg)
+	}
+	if cfg.VerifyRemote {
+		t.Fatal("remote verification must be opt-in")
+	}
+	verified, err := ParseConfig([]string{"classify", "--verify-remote"})
+	if err != nil || !verified.VerifyRemote {
+		t.Fatalf("explicit remote verification config = %+v, %v", verified, err)
+	}
+	help, err := ParseConfig([]string{"classify", "--help"})
+	if err != nil || help.Command != "help" || help.HelpTopic != "classify" {
+		t.Fatalf("unexpected classify help config: %+v, %v", help, err)
+	}
+}
+
+func TestParseHistoryCommandsAndHelp(t *testing.T) {
+	tests := []struct {
+		name      string
+		args      string
+		command   string
+		topic     string
+		wantError bool
+	}{
+		{"list", "history list", "history-list", "", false},
+		{"show", "history show --id abc-123", "history-show", "", false},
+		{"restore", "history restore --id op --item-id item --destination /tmp/dest", "history-restore", "", false},
+		{"restore requires fields", "history restore --id op", "", "", true},
+		{"restore help", "history restore --help", "help", "history-restore", false},
+		{"show requires id", "history show", "", "", true},
+		{"list rejects id", "history list --id abc", "", "", true},
+		{"reject markdown", "history list --format markdown", "", "", true},
+		{"restore rejects json", "history restore --id op --item-id item --destination /tmp/dest --format json", "", "", true},
+		{"missing subcommand", "history", "", "", true},
+		{"unknown subcommand", "history delete", "", "", true},
+		{"help topic", "help history", "help", "history", false},
+		{"history help", "history --help", "help", "history", false},
+		{"list help", "history list --help", "help", "history-list", false},
+		{"show help", "history show --help", "help", "history-show", false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cfg, err := ParseConfig(strings.Fields(test.args))
+			if test.wantError {
+				if err == nil {
+					t.Fatalf("ParseConfig(%q) unexpectedly succeeded", test.args)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ParseConfig(%q): %v", test.args, err)
+			}
+			if cfg.Command != test.command || cfg.HelpTopic != test.topic {
+				t.Fatalf("command/topic = %q/%q, want %q/%q", cfg.Command, cfg.HelpTopic, test.command, test.topic)
+			}
+		})
+	}
+}
+
+func TestHistoryUsageTopics(t *testing.T) {
+	usage := UsageText("history")
+	if !strings.Contains(usage, "reclaimit history list") ||
+		!strings.Contains(usage, "reclaimit history show --id ID") ||
+		!strings.Contains(usage, "--anonymous") || !strings.Contains(usage, "history restore") {
+		t.Fatalf("history usage is incomplete: %s", usage)
 	}
 }

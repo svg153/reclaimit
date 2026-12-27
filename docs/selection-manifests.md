@@ -42,5 +42,33 @@ original root, missing or changed candidates, and unsupported category changes.
 Any mismatch aborts the complete plan before deletion begins. `--dry-run` is
 still non-destructive, while `--yes` is the explicit apply confirmation.
 
+Plans must also match the built-in rule catalog version recorded at scan time.
+Catalog version 2 includes the curated R04/R05 policy additions and rejects
+plans created with version 1; create and review a fresh plan from a new scan.
+
 Plans contain real filesystem paths and are written with owner-only permissions
 (`0600`); do not publish or attach them to public reports.
+
+## Planning for free-space target
+
+`--target-free-bytes` treats its value as the available free-space target. The
+planner subtracts current available space to get the additional bytes needed,
+then ranks only already selected low-risk candidates using verified inactive
+activity, regeneration cost, and a stable path tie-breaker. Review, opt-in,
+protected, or unknown-risk findings, candidates without explicit
+inactive-process evidence, unknown regeneration cost, and project keep/review
+controls are not added to the plan. Nested candidate paths are counted once.
+
+```sh
+reclaimit analyze --root ~/projects --target-free-bytes 10737418240 --export-plan cleanup-plan.json --format markdown
+```
+
+The report includes the current and requested available-space values, estimated
+reclaim, and any unmet target. If safe selected candidates cannot meet the
+target, the plan reports the shortfall without widening the risk profile or
+including ineligible findings. An already met target produces an empty plan.
+The exported file is still the existing immutable cleanup plan; it does not
+delete anything and still requires the normal dry-run and explicit `--yes`
+confirmation to apply. Process activity is inspected read-only for target
+planning; unsupported platforms remain unknown and therefore contribute no
+planned bytes.

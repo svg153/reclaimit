@@ -8,13 +8,9 @@ func ApplySelection(report *Report, excludedGroups, excludedPaths []string) {
 }
 
 func FilterCandidates(candidates []Candidate, excludedGroups, excludedPaths []string) []Candidate {
-	if len(excludedGroups) == 0 && len(excludedPaths) == 0 {
-		return append([]Candidate(nil), candidates...)
-	}
-
 	selected := make([]Candidate, 0, len(candidates))
 	for _, candidate := range candidates {
-		if IsGroupExcluded(candidate, excludedGroups) || IsPathExcluded(candidate.Path, excludedPaths) {
+		if candidate.ProjectOverride != OverrideNone || IsGroupExcluded(candidate, excludedGroups) || IsPathExcluded(candidate.Path, excludedPaths) {
 			continue
 		}
 		selected = append(selected, candidate)

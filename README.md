@@ -39,6 +39,8 @@ Run `reclaimit doctor` after installing to check the local binary, runtime, and 
   same-filesystem quarantine so changed data is preserved.
 - Exports and imports versioned JSON selection manifests for repeatable,
   auditable dry runs; changed or missing candidates fail closed and are reported.
+- Classifies agent worktrees and clones by git safety (`reclaimit classify`),
+  separating review-only cached reachability from directories holding unpushed work.
 - Ships as one Go binary for Linux, macOS, and Windows.
 
 ## Quick start
@@ -78,6 +80,41 @@ reclaimit clean --root "$HOME/code" --plan cleanup-plan.json --yes
 reclaimit clean --root "$HOME/code" --include-category python-venv --yes
 ```
 
+## SARIF output for CI
+
+Generate a local SARIF 2.1.0 report with read-only `analyze`:
+
+```sh
+reclaimit analyze --root . --format sarif --out reclaimit.sarif
+```
+
+Only selected findings with representable paths under the scan root are included. URIs are relative; `--anonymous` omits locations. Findings are developer disk-hygiene notes, not security-vulnerability claims. ReclaimIt writes locally and never uploads.
+
+This optional workflow uploads the report. Uploading is separate from ReclaimIt; the upload job alone gets `security-events: write`.
+
+```yaml
+name: ReclaimIt hygiene report
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  sarif:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version: "1.26.5"
+      - run: go run ./cmd/reclaimit analyze --root "$GITHUB_WORKSPACE" --format sarif --out reclaimit.sarif
+      - uses: github/codeql-action/upload-sarif@cdf488f595d80d6e07e03d4674febd5ab45fa938 # v4.37.9
+        with:
+          sarif_file: reclaimit.sarif
+```
+
 ## Supported cleanup categories
 
 | Ecosystem | Detected paths |
@@ -89,8 +126,34 @@ reclaimit clean --root "$HOME/code" --include-category python-venv --yes
 | Bun | `.bun/install/cache` |
 | Generic caches | `.cache` |
 | macOS | `.DS_Store`, `.Spotlight-V100`, `.Trashes` |
+| Go | `go/pkg/mod` (module cache) |
+| Package manager caches | `AppData/Local/npm-cache`, `.npm/_cacache`, `.npm/_npx`, `.local/share/pnpm/store`, `Library/pnpm/store`, `AppData/Local/pnpm/store`, `.cache/uv`, `AppData/Local/uv/cache` |
+| Browser automation | `.cache/ms-playwright`, `AppData/Local/ms-playwright`, `.cache/puppeteer` |
+| pre-commit | `.cache/pre-commit` |
+| VS Code | `Code/CachedExtensionVSIXs`, `Code - Insiders/CachedExtensionVSIXs`, `Code - OSS/CachedExtensionVSIXs` |
+| AI agent artifacts | `.copilot/copilot-worktrees`, `.codex/worktrees`, `.copilot/session-state`, `.codex/sessions` |
 
 Generic caches and pipx-managed environments can contain useful or costly-to-recreate data. `reclaimit` describes these candidates but leaves the decision to you.
+
+### Regeneration behavior of evidence-based categories
+
+Categories added from field evidence and their official regeneration paths:
+
+| Category | Risk | Regeneration |
+| --- | --- | --- |
+| `npm-cache` | low | `npm cache verify`; packages re-download on the next install |
+| `go-mod-cache` | low | `go clean -modcache`; modules re-download on the next build |
+| `uv-cache` | low | `uv cache clean` |
+| `playwright-browsers` | low | `npx playwright install` re-downloads the browsers you use |
+| `puppeteer-cache` | low | the browser is downloaded again on the next launch |
+| `pre-commit-cache` | low | hook environments are rebuilt on the next hook run (`pre-commit clean` forces it) |
+| `pnpm-store` | review | prefer `pnpm store prune`; deleting the store is riskier because `node_modules` may be hard-linked into it |
+| `vscode-vsix-cache` | review | extensions are downloaded again from the marketplace on demand |
+| `agent-worktrees` | opt-in | none — may contain uncommitted work |
+| `agent-session-state` | opt-in | none — may contain live session state |
+
+`opt-in` categories are never scanned by any risk profile; they are considered
+only when explicitly listed with `--include-category`.
 
 ## reclaimit vs ncdu, gdu, dust, and dua
 
@@ -116,6 +179,7 @@ The tools complement each other: use a general analyzer to understand the whole 
 | Command | Purpose |
 | --- | --- |
 | `analyze` | Scan and produce a report |
+| `classify` | Classify git worktrees and clones by git safety |
 | `tui` | Review results in an interactive terminal tree |
 | `clean` | Preview or delete selected candidates |
 | `doctor` | Check the local installation and runtime environment |
@@ -135,6 +199,8 @@ The tools complement each other: use a general analyzer to understand the whole 
 - `--risk-profile conservative|balanced|expanded`: choose how broad candidate
   detection should be. `balanced` is the default and preserves the standard
   category set; `conservative` keeps only low-risk regenerable artifacts.
+  Categories with the `opt-in` risk level are never included by any profile;
+  they appear only when explicitly enabled with `--include-category`.
 - `--export-selection FILE`: write a versioned JSON manifest of the reviewed selection.
 - `--import-selection FILE`: validate a manifest; it never bypasses `--dry-run` or `--yes`.
 - `--export-plan FILE`: write an explicit, owner-only cleanup plan containing the
@@ -160,17 +226,42 @@ marker, old relevant marker or source activity, and at least one generated
 artifact. Findings are reported separately with `review_only: true`; they are
 never cleanup candidates and never enter selection manifests.
 
-Run `reclaimit help analyze`, `reclaimit help tui`, `reclaimit help clean`, or `reclaimit help doctor` for the complete help text.
+`reclaimit classify --root PATH` inspects git worktrees and clones under PATH
+and reports each one with a verdict, path, and size. It is read-only: it never
+deletes, moves, or modifies anything.
+
+| Verdict | Meaning |
+| --- | --- |
+| `merged-safe` | `--verify-remote` confirmed HEAD is reachable from an advertised remote branch and local checks found no protected data |
+| `cached-reachable-review` | HEAD is reachable from a local remote-tracking ref; the remote was not checked, so the ref may be stale |
+| `unpushed-keep` | local commits exist on no verified remote branch, or HEAD has no reachable advertised remote branch |
+| `orphan-review` | no valid git metadata; remaining data may be user work and its provenance is unknown |
+| `unknown` | state cannot be verified (for example Git or remote verification failed); report only |
+
+Classification checks each clone or linked worktree independently, including detached HEADs and worktrees that share repository metadata. Staged, unstaged, untracked, and ignored data prevent a safe verdict. Submodules and index entries that can hide local changes are also protected. Git errors or malformed evidence yield `unknown`. By default classification makes no network requests and reads local remote-tracking refs as cached evidence only. `--verify-remote` explicitly queries configured remotes with `git ls-remote` and checks commit ancestry locally; it does not fetch or update refs. A remote/authentication failure yields `unknown`, and transport error details are omitted from the report to avoid exposing credential-bearing URLs.
+
+Migration: older versions emitted `merged-safe` from cached remote-tracking refs and `orphan-safe` when `.git` metadata was absent. Those verdicts did not prove current remote reachability or that remaining files were disposable. New classifications emit `cached-reachable-review` and `orphan-review` for those cases. The legacy `orphan-safe` Go constant remains for source compatibility but is never emitted. Consumers of JSON reports should treat the new verdicts as review-only and must not infer deletion safety from historical verdict values.
+
+Classification is fail-closed: cached reachability, missing metadata, and anything
+that cannot be verified are review-only and never reported as safe to delete. Accepts
+`--format plain|json` (markdown is not supported), `--workers N`, and
+`--out FILE`. Remote verification is opt-in with `--verify-remote`.
+
+Run `reclaimit help analyze`, `reclaimit help classify`, `reclaimit help tui`, `reclaimit help clean`, or `reclaimit help doctor` for the complete help text.
 
 ## Safety model
 
-`analyze` and `tui` are read-only. `clean` requires either `--dry-run` or `--yes`.
+`analyze`, `tui`, and `classify` are read-only. `clean` requires either `--dry-run` or `--yes`.
 
 Each reported cleanup candidate includes a safety note that explains why the
 matched artifact is reviewable, for example because it is a cache, build output,
 or dependency directory that can be regenerated. Candidates also carry a
 `risk_level`; use `--risk-profile conservative` to exclude categories that need
-broader manual review.
+broader manual review. `opt-in` categories (see
+[docs/category-safety-contract.md](docs/category-safety-contract.md) and
+[docs/field-evidence-2026-11-25.md](docs/field-evidence-2026-11-25.md)), such as
+AI agent worktrees and session state, are excluded from every profile and are
+considered only when explicitly listed with `--include-category`.
 
 Use `--anonymous` when sharing a report publicly. It preserves aggregate sizes,
 category counts, risk levels, and safety notes, while replacing local roots,
@@ -192,6 +283,10 @@ quarantined object. Changed data is preserved and its recovery path is included
 in plain-text, Markdown, and JSON cleanup results.
 
 Deletion is still irreversible and cannot be transactional on a normal filesystem. Review the dry run, keep backups for valuable data, and avoid running cleanup against paths you do not understand.
+
+## Agent skill
+
+Install the portable ReclaimIt end-user skill manually for Copilot, Codex, Claude, or a compatible agent. It guides read-only inspection and reviewed cleanup plans; installing it does not install or run ReclaimIt. See [manual installation and removal](docs/user-skill-installation.md) and the [synthetic prompt evaluations](skills/reclaimit/evals.md).
 
 ## Build and contribute
 

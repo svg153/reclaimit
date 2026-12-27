@@ -96,7 +96,7 @@ func TestRenderReportAnonymousRedactsPathsWithoutMutatingInput(t *testing.T) {
 			{Path: "/home/alice/code/node_modules", Status: "missing"},
 		},
 		InactiveProjects: []scanner.InactiveProject{
-			{Path: "/home/alice/code", GeneratedBytes: 1024, GeneratedCount: 1, ReviewOnly: true, Reason: "review"},
+			{Path: "/home/alice/code", GeneratedBytes: 1024, GeneratedCount: 1, ActivityState: "unknown", ReviewOnly: true, Reason: "process activity could not be verified; candidate kept"},
 		},
 	}
 
@@ -106,6 +106,11 @@ func TestRenderReportAnonymousRedactsPathsWithoutMutatingInput(t *testing.T) {
 	}
 	if strings.Contains(output, "alice") || strings.Contains(output, "node_modules") {
 		t.Fatalf("anonymous output leaked path data: %s", output)
+	}
+	for _, sensitive := range []string{"working_directory", "process_args", "--api-key=private", "/private/worktree"} {
+		if strings.Contains(output, sensitive) {
+			t.Fatalf("anonymous output leaked process context %q: %s", sensitive, output)
+		}
 	}
 	var decoded struct {
 		Root             string                    `json:"root"`
@@ -179,6 +184,9 @@ func TestRenderJSON(t *testing.T) {
 	}
 	if !strings.Contains(output, `"schema_version": 1`) {
 		t.Error("expected versioned JSON schema")
+	}
+	if !strings.Contains(output, `"rule_catalog_version": 2`) {
+		t.Error("expected embedded rule catalog version")
 	}
 	if !strings.Contains(output, "node_modules") {
 		t.Error("expected node_modules in JSON")
@@ -333,6 +341,38 @@ func TestRenderMarkdownSummary(t *testing.T) {
 func TestRenderReportRejectsUnknownFormat(t *testing.T) {
 	if _, err := RenderReport(scanner.Report{}, "xml"); err == nil {
 		t.Fatal("expected unsupported format error")
+	}
+}
+
+func TestRenderTargetPlanSummary(t *testing.T) {
+	report := scanner.Report{
+		Root:           "/tmp/workspace",
+		AvailableBytes: 100,
+		TargetPlan: &scanner.TargetPlanSummary{
+			CurrentAvailableBytes: 100,
+			TargetAvailableBytes:  110,
+			RequiredReclaimBytes:  10,
+			EstimatedReclaimBytes: 4,
+			UnmetTargetBytes:      6,
+		},
+	}
+	plain, err := RenderReport(report, "plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plain, "Target free capacity") || !strings.Contains(plain, "unmet 6 B") {
+		t.Fatalf("plain target summary missing: %s", plain)
+	}
+	encoded, err := RenderReport(report, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(encoded), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := decoded["target_plan"]; !ok {
+		t.Fatalf("JSON target summary missing: %s", encoded)
 	}
 }
 

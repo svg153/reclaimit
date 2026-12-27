@@ -1,6 +1,7 @@
 package scanner
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -10,11 +11,21 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/svg153/reclaimit/internal/history"
+	"github.com/svg153/reclaimit/internal/process"
 )
 
 type CleanOptions struct {
-	DryRun bool
-	Logger *slog.Logger
+	DryRun            bool
+	Logger            *slog.Logger
+	Root              string
+	Catalog           RuleCatalog
+	RiskProfile       string
+	ProjectPolicyFile string
+	ProcessAdapter    process.Adapter
+	HistoryDirectory  string
+	PlanID            string
 }
 
 type CleanIssue struct {
@@ -35,13 +46,21 @@ type CleanResult struct {
 	SkippedCandidates int
 	FailedBytes       int64
 	FailedCandidates  int
+	OperationID       string
 	Issues            []CleanIssue
 }
 
 type verifiedCandidate struct {
-	candidate   Candidate
-	actualBytes int64
-	info        os.FileInfo
+	candidate      Candidate
+	actualBytes    int64
+	info           os.FileInfo
+	root           string
+	catalog        RuleCatalog
+	profile        PolicyProfile
+	policySnapshot string
+	processRoot    string
+	processAdapter process.Adapter
+	recordState    func(status, quarantinePath, message string) error
 }
 
 type cleanOperations struct {
@@ -64,10 +83,7 @@ var defaultCleanOperations = cleanOperations{
 // candidate fails. It preserves the historical API; callers that need the
 // per-candidate audit trail should use CleanWithOptions.
 func Clean(candidates []Candidate) (int64, error) {
-	result, err := CleanWithOptions(candidates, CleanOptions{})
-	if err != nil {
-		return result.DeletedBytes, err
-	}
+	result, _ := CleanWithOptions(candidates, CleanOptions{})
 	if result.FailedCandidates > 0 {
 		return result.DeletedBytes, fmt.Errorf("clean failed for %d candidate(s)", result.FailedCandidates)
 	}
@@ -77,10 +93,7 @@ func Clean(candidates []Candidate) (int64, error) {
 // DryRun validates candidates without removing anything. Missing or changed
 // candidates are skipped, while filesystem failures are returned.
 func DryRun(candidates []Candidate) (int64, error) {
-	result, err := CleanWithOptions(candidates, CleanOptions{DryRun: true})
-	if err != nil {
-		return result.VerifiedBytes, err
-	}
+	result, _ := CleanWithOptions(candidates, CleanOptions{DryRun: true})
 	if result.FailedCandidates > 0 {
 		return result.VerifiedBytes, fmt.Errorf("dry-run failed for %d candidate(s)", result.FailedCandidates)
 	}
@@ -91,10 +104,44 @@ func DryRun(candidates []Candidate) (int64, error) {
 // candidate outcome, and verifies that successful deletions removed the path.
 // DryRun uses the same preflight and reporting path without deleting anything.
 func CleanWithOptions(candidates []Candidate, options CleanOptions) (CleanResult, error) {
-	return cleanWithOperations(candidates, options, defaultCleanOperations)
+	return CleanWithContext(context.Background(), candidates, options)
 }
 
 func cleanWithOperations(candidates []Candidate, options CleanOptions, operations cleanOperations) (CleanResult, error) {
+	return cleanWithContextAndOperations(context.Background(), candidates, options, operations)
+}
+
+func CleanWithContext(ctx context.Context, candidates []Candidate, options CleanOptions) (CleanResult, error) {
+	return cleanWithContextAndOperations(ctx, candidates, options, defaultCleanOperations)
+}
+
+func cleanWithContextAndOperations(ctx context.Context, candidates []Candidate, options CleanOptions, operations cleanOperations) (CleanResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if options.Catalog.Version == 0 {
+		options.Catalog = BuiltInRuleCatalog()
+	}
+	if options.ProcessAdapter == nil {
+		options.ProcessAdapter = process.NewAdapter()
+	}
+	if err := validateRiskProfile(options.RiskProfile); err != nil {
+		return CleanResult{}, err
+	}
+	profile := legacyProfile(options.RiskProfile)
+	projectPolicy := ProjectPolicy{Overrides: map[string]ProjectOverride{}}
+	if options.ProjectPolicyFile != "" {
+		policyRoot := options.Root
+		if policyRoot == "" && len(candidates) > 0 {
+			policyRoot = candidates[0].root
+		}
+		var err error
+		projectPolicy, err = LoadProjectPolicy(options.ProjectPolicyFile, policyRoot)
+		if err != nil {
+			return CleanResult{}, err
+		}
+	}
+	policySnapshot := PolicyFingerprintWithProject(profile, projectPolicy.Fingerprint)
 	logger := options.Logger
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -109,7 +156,39 @@ func cleanWithOperations(candidates []Candidate, options CleanOptions, operation
 
 	// Preflight every candidate before deleting any candidate.
 	for _, candidate := range normalized {
-		actualBytes, info, issue := verifyCandidate(candidate)
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
+		if candidate.ProjectOverride == OverrideNone {
+			if override, ok := projectPolicy.OverrideFor(candidate.Path); ok {
+				candidate.ProjectOverride = override.Mode
+			}
+		}
+		rootValue := options.Root
+		if rootValue == "" {
+			rootValue = candidate.root
+		}
+		root, rootError := canonicalPath(rootValue)
+		var actualBytes int64
+		var info os.FileInfo
+		var issue *CleanIssue
+		if rootValue == "" {
+			issue = &CleanIssue{Status: "skipped", Reason: "candidate has no verified scan root", Bytes: candidate.Bytes}
+		} else if rootError != nil {
+			issue = &CleanIssue{Status: "failed", Reason: fmt.Sprintf("resolve scan root: %v", rootError), Bytes: candidate.Bytes}
+		} else if candidate.root != "" && options.Root != "" {
+			scannedRoot, err := canonicalPath(candidate.root)
+			if err != nil || scannedRoot != root {
+				issue = &CleanIssue{Status: "skipped", Reason: "candidate scan root changed", Bytes: candidate.Bytes}
+			} else {
+				actualBytes, info, issue = verifyCandidateAtRoot(ctx, candidate, root, options.Catalog, profile, policySnapshot)
+			}
+		} else {
+			actualBytes, info, issue = verifyCandidateAtRoot(ctx, candidate, root, options.Catalog, profile, policySnapshot)
+		}
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
 		if issue != nil {
 			result.addIssue(candidate, *issue)
 			logger.Warn("clean candidate skipped",
@@ -120,7 +199,12 @@ func cleanWithOperations(candidates []Candidate, options CleanOptions, operation
 			continue
 		}
 		result.VerifiedBytes += actualBytes
-		verified = append(verified, verifiedCandidate{candidate: candidate, actualBytes: actualBytes, info: info})
+		candidate.root = root
+		processRoot := candidate.Group
+		if processRoot == "" {
+			processRoot = root
+		}
+		verified = append(verified, verifiedCandidate{candidate: candidate, actualBytes: actualBytes, info: info, root: root, catalog: options.Catalog, profile: profile, policySnapshot: policySnapshot, processRoot: processRoot, processAdapter: options.ProcessAdapter})
 		logger.Info("clean candidate verified",
 			"path", candidate.Path,
 			"bytes", actualBytes,
@@ -137,10 +221,51 @@ func cleanWithOperations(candidates []Candidate, options CleanOptions, operation
 		)
 		return result, nil
 	}
+	var store history.Store
+	var operation history.Operation
+	if options.HistoryDirectory != "" {
+		var err error
+		store, operation, err = startHistory(options, result, normalized, verified)
+		if err != nil {
+			return result, err
+		}
+		result.OperationID = operation.ID
+	}
 
 	for _, item := range verified {
-		deleted, issue := quarantineAndDelete(item, operations)
+		if err := ctx.Err(); err != nil {
+			if options.HistoryDirectory != "" {
+				operation.Status = history.StatusInterrupted
+				operation.Error = "cleanup canceled"
+				_ = store.Save(operation)
+			}
+			return result, err
+		}
+		if options.HistoryDirectory != "" {
+			itemIndex := historyItemIndex(operation.Items, item.candidate.Path)
+			item.recordState = func(status, quarantinePath, message string) error {
+				if itemIndex < 0 {
+					return errors.New("cleanup history item is missing")
+				}
+				operation.Items[itemIndex].Status = status
+				operation.Items[itemIndex].QuarantinePath = quarantinePath
+				operation.Items[itemIndex].Error = message
+				return store.Save(operation)
+			}
+		}
+		deleted, issue := quarantineAndDeleteWithContext(ctx, item, operations)
+		if err := ctx.Err(); err != nil {
+			if options.HistoryDirectory != "" {
+				operation.Status = history.StatusInterrupted
+				operation.Error = "cleanup canceled"
+				_ = store.Save(operation)
+			}
+			return result, err
+		}
 		if issue != nil {
+			if item.recordState != nil {
+				_ = item.recordState(issue.Status, issue.QuarantinePath, issue.Reason)
+			}
 			result.addIssue(item.candidate, *issue)
 			logger.Warn("clean candidate outcome",
 				"path", item.candidate.Path,
@@ -152,6 +277,11 @@ func cleanWithOperations(candidates []Candidate, options CleanOptions, operation
 		if !deleted {
 			continue
 		}
+		if item.recordState != nil {
+			if err := item.recordState(history.StatusDeleted, "", ""); err != nil {
+				result.addIssue(item.candidate, CleanIssue{Status: "warning", Reason: "candidate deleted but cleanup history update failed", Bytes: item.actualBytes})
+			}
+		}
 
 		result.DeletedCandidates++
 		result.DeletedBytes += item.actualBytes
@@ -159,6 +289,15 @@ func cleanWithOperations(candidates []Candidate, options CleanOptions, operation
 			"path", item.candidate.Path,
 			"bytes", item.actualBytes,
 		)
+	}
+	if options.HistoryDirectory != "" {
+		operation.Status = history.StatusComplete
+		if result.FailedCandidates > 0 || result.SkippedCandidates > 0 {
+			operation.Status = history.StatusFailed
+		}
+		if err := store.Save(operation); err != nil {
+			logger.Error("cleanup history final update failed", "operation_id", operation.ID)
+		}
 	}
 
 	logger.Info("clean completed",
@@ -171,12 +310,44 @@ func cleanWithOperations(candidates []Candidate, options CleanOptions, operation
 	return result, nil
 }
 
+func recheckProcessActivity(ctx context.Context, adapter process.Adapter, projectRoot, scanRoot string, bytes int64) *CleanIssue {
+	if err := ctx.Err(); err != nil {
+		return &CleanIssue{Status: "skipped", Reason: "cleanup canceled before process activity could be verified", Bytes: bytes}
+	}
+	if !pathWithinRoot(projectRoot, scanRoot) {
+		return &CleanIssue{Status: "skipped", Reason: "project process activity could not be verified; candidate kept", Bytes: bytes}
+	}
+	evidence, err := adapter.Inspect(ctx, projectRoot)
+	if err != nil {
+		return &CleanIssue{Status: "skipped", Reason: "project process activity could not be verified; candidate kept", Bytes: bytes}
+	}
+	if err := ctx.Err(); err != nil {
+		return &CleanIssue{Status: "skipped", Reason: "cleanup canceled before process activity could be verified", Bytes: bytes}
+	}
+	evidence = evidence.Normalize()
+	if evidence.State != process.StateInactive {
+		reason := "project process activity could not be verified; candidate kept"
+		if evidence.State == process.StateActive {
+			reason = "active project process detected; candidate kept"
+		}
+		return &CleanIssue{Status: "skipped", Reason: reason, Bytes: bytes}
+	}
+	return nil
+}
+
 // quarantineAndDelete atomically detaches a candidate from its public path by
 // renaming it into a private sibling directory. Identity and contents are
 // checked again after the rename; changed data is left recoverable instead of
 // being recursively deleted.
 func quarantineAndDelete(item verifiedCandidate, operations cleanOperations) (bool, *CleanIssue) {
-	actualBytes, currentInfo, issue := verifyCandidate(item.candidate)
+	if item.catalog.Version == 0 {
+		item.catalog = BuiltInRuleCatalog()
+	}
+	return quarantineAndDeleteWithContext(context.Background(), item, operations)
+}
+
+func quarantineAndDeleteWithContext(ctx context.Context, item verifiedCandidate, operations cleanOperations) (bool, *CleanIssue) {
+	actualBytes, currentInfo, issue := verifyCandidateAtRoot(ctx, item.candidate, item.root, item.catalog, item.profile, item.policySnapshot)
 	if issue != nil {
 		return false, issue
 	}
@@ -201,12 +372,63 @@ func quarantineAndDelete(item verifiedCandidate, operations cleanOperations) (bo
 		return false, &CleanIssue{Status: "failed", Reason: fmt.Sprintf("create quarantine: %v", err), Bytes: item.actualBytes}
 	}
 	quarantinePath := filepath.Join(quarantineDir, "candidate")
+	if issue := validateCandidateScope(Candidate{Path: quarantinePath}, item.root); issue != nil {
+		return false, &CleanIssue{Status: "failed", Reason: "unsafe quarantine path: " + issue.Reason, Bytes: item.actualBytes, QuarantinePath: quarantinePath}
+	}
+	if item.recordState != nil {
+		if err := item.recordState(history.StatusPrepared, quarantinePath, ""); err != nil {
+			_ = operations.remove(quarantineDir)
+			return false, &CleanIssue{Status: "failed", Reason: "cleanup history write failed before quarantine", Bytes: item.actualBytes}
+		}
+	}
+	// Repeat admission immediately before detaching the candidate. A marker,
+	// Git index, ignore rule, or ancestor may have changed since preflight.
+	if err := ctx.Err(); err != nil {
+		if cleanupErr := operations.remove(quarantineDir); cleanupErr != nil {
+			return false, &CleanIssue{Status: "failed", Reason: fmt.Sprintf("%v; empty quarantine cleanup: %v", err, cleanupErr), Bytes: item.actualBytes, QuarantinePath: quarantinePath}
+		}
+		return false, &CleanIssue{Status: "skipped", Reason: err.Error(), Bytes: item.actualBytes}
+	}
+	if _, _, issue := verifyCandidateAtRoot(ctx, item.candidate, item.root, item.catalog, item.profile, item.policySnapshot); issue != nil {
+		if cleanupErr := operations.remove(quarantineDir); cleanupErr != nil {
+			issue.Reason += fmt.Sprintf("; empty quarantine cleanup: %v", cleanupErr)
+		}
+		return false, issue
+	}
+	adapter := item.processAdapter
+	if adapter == nil {
+		adapter = process.NewAdapter()
+	}
+	projectRoot := item.processRoot
+	if projectRoot == "" {
+		projectRoot = item.candidate.Group
+	}
+	if projectRoot == "" {
+		projectRoot = item.root
+	}
+	if processIssue := recheckProcessActivity(ctx, adapter, projectRoot, item.root, item.candidate.Bytes); processIssue != nil {
+		if cleanupErr := operations.remove(quarantineDir); cleanupErr != nil {
+			processIssue.Reason += fmt.Sprintf("; empty quarantine cleanup: %v", cleanupErr)
+		}
+		return false, processIssue
+	}
+	if err := ctx.Err(); err != nil {
+		if cleanupErr := operations.remove(quarantineDir); cleanupErr != nil {
+			return false, &CleanIssue{Status: "skipped", Reason: fmt.Sprintf("%v; empty quarantine cleanup: %v", err, cleanupErr), Bytes: item.actualBytes, QuarantinePath: quarantinePath}
+		}
+		return false, &CleanIssue{Status: "skipped", Reason: err.Error(), Bytes: item.actualBytes}
+	}
 	if err := operations.rename(item.candidate.Path, quarantinePath); err != nil {
 		reason := fmt.Sprintf("quarantine rename: %v", err)
 		if cleanupErr := operations.remove(quarantineDir); cleanupErr != nil {
 			reason += fmt.Sprintf("; empty quarantine cleanup: %v", cleanupErr)
 		}
 		return false, &CleanIssue{Status: "failed", Reason: reason, Bytes: item.actualBytes}
+	}
+	if item.recordState != nil {
+		if err := item.recordState(history.StatusQuarantined, quarantinePath, ""); err != nil {
+			return false, &CleanIssue{Status: "failed", Reason: "cleanup history update failed after quarantine; data was preserved", Bytes: item.actualBytes, QuarantinePath: quarantinePath}
+		}
 	}
 
 	quarantinedInfo, err := operations.lstat(quarantinePath)
@@ -220,6 +442,9 @@ func quarantineAndDelete(item verifiedCandidate, operations cleanOperations) (bo
 			Bytes:          item.actualBytes,
 			QuarantinePath: quarantinePath,
 		}
+	}
+	if issue := validateCandidateScope(item.candidate, item.root); issue != nil {
+		return false, &CleanIssue{Status: "failed", Reason: "candidate parent changed during quarantine; data was not deleted", Bytes: item.actualBytes, QuarantinePath: quarantinePath}
 	}
 
 	quarantinedCandidate := item.candidate
@@ -236,6 +461,9 @@ func quarantineAndDelete(item verifiedCandidate, operations cleanOperations) (bo
 			Bytes:          item.actualBytes,
 			QuarantinePath: quarantinePath,
 		}
+	}
+	if issue := validateCandidateScope(quarantinedCandidate, item.root); issue != nil {
+		return false, &CleanIssue{Status: "failed", Reason: "unsafe quarantine path before deletion: " + issue.Reason, Bytes: item.actualBytes, QuarantinePath: quarantinePath}
 	}
 
 	if err := operations.removeAll(quarantinePath); err != nil {
@@ -267,6 +495,57 @@ func quarantinedIssue(path string, bytes int64, action string, err error) *Clean
 	}
 }
 
+func startHistory(options CleanOptions, result CleanResult, candidates []Candidate, verified []verifiedCandidate) (history.Store, history.Operation, error) {
+	root := options.Root
+	if root == "" {
+		if len(candidates) > 0 {
+			root = candidates[0].root
+		}
+	}
+	if root == "" {
+		return history.Store{}, history.Operation{}, errors.New("cleanup history requires a verified root")
+	}
+	operation, err := history.NewOperation(root, options.PlanID, "cli", time.Now().UTC())
+	if err != nil {
+		return history.Store{}, history.Operation{}, err
+	}
+	if operation.PlanID == "" {
+		operation.PlanID = operation.ID
+	}
+	for index, candidate := range candidates {
+		item := history.Item{ID: fmt.Sprintf("item-%d", index+1), Path: candidate.Path, Status: history.StatusPending, Bytes: candidate.Bytes}
+		for _, verifiedItem := range verified {
+			if verifiedItem.candidate.Path == candidate.Path {
+				item.Bytes = verifiedItem.actualBytes
+				item.Measured = true
+				break
+			}
+		}
+		for _, issue := range result.Issues {
+			if issue.Path == candidate.Path {
+				item.Status = issue.Status
+				item.Error = issue.Reason
+				break
+			}
+		}
+		operation.Items = append(operation.Items, item)
+	}
+	store := history.Store{Directory: options.HistoryDirectory}
+	if err := store.Save(operation); err != nil {
+		return history.Store{}, history.Operation{}, fmt.Errorf("persist cleanup history before mutation: %w", err)
+	}
+	return store, operation, nil
+}
+
+func historyItemIndex(items []history.Item, path string) int {
+	for index, item := range items {
+		if item.Path == path {
+			return index
+		}
+	}
+	return -1
+}
+
 func (result *CleanResult) addIssue(candidate Candidate, issue CleanIssue) {
 	if issue.Bytes == 0 {
 		issue.Bytes = candidate.Bytes
@@ -284,10 +563,97 @@ func (result *CleanResult) addIssue(candidate Candidate, issue CleanIssue) {
 }
 
 func verifyCandidate(candidate Candidate) (int64, os.FileInfo, *CleanIssue) {
+	if issue := validateCandidateScope(candidate, ""); issue != nil {
+		return 0, nil, issue
+	}
+	return verifyCandidateContents(candidate)
+}
+
+func verifyCandidateAtRoot(ctx context.Context, candidate Candidate, root string, catalog RuleCatalog, profile PolicyProfile, policySnapshot string) (int64, os.FileInfo, *CleanIssue) {
+	if candidate.ProjectOverride != OverrideNone {
+		return 0, nil, &CleanIssue{Status: "skipped", Reason: "project policy requires keep or review", Bytes: candidate.Bytes}
+	}
+	if issue := validateCandidateScope(candidate, root); issue != nil {
+		return 0, nil, issue
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, nil, &CleanIssue{Status: "skipped", Reason: err.Error(), Bytes: candidate.Bytes}
+	}
+	rule, ruleExists := ruleByID(catalog, candidate.CategoryKey)
+	if candidate.policyVersion != 0 && (candidate.policyVersion != PolicyVersion || candidate.policySnapshot != policySnapshot || !ruleExists || candidate.policy != fingerprintCandidatePolicySnapshot(policySnapshot, rule)) {
+		return 0, nil, &CleanIssue{Status: "skipped", Reason: "policy changed since selection", Bytes: candidate.Bytes}
+	}
+	if candidate.policyVersion == 0 && isCustomRuleID(candidate.CategoryKey) && (isProtectedUserDataPath(candidate.Path) || !ruleExists || candidate.policy == "" || candidate.policy != ruleFingerprint(rule)) {
+		return 0, nil, &CleanIssue{Status: "skipped", Reason: "custom rule policy changed since selection", Bytes: candidate.Bytes}
+	}
+	if root != "" && ruleExists && ruleNeedsEvidence(rule.Evidence) && !hasCategoryEvidenceInCatalog(ctx, candidate.Path, candidate.CategoryKey, root, catalog) {
+		return 0, nil, &CleanIssue{Status: "skipped", Reason: "project or Git evidence changed since selection", Bytes: candidate.Bytes}
+	}
+	return verifyCandidateContents(candidate)
+}
+
+func validateCandidateScope(candidate Candidate, root string) *CleanIssue {
 	cleanedPath := filepath.Clean(candidate.Path)
 	if candidate.Path == "" || cleanedPath == "." || filepath.Dir(cleanedPath) == cleanedPath {
-		return 0, nil, &CleanIssue{Status: "skipped", Reason: "filesystem roots and empty paths are protected", Bytes: candidate.Bytes}
+		return &CleanIssue{Status: "skipped", Reason: "filesystem roots and empty paths are protected", Bytes: candidate.Bytes}
 	}
+	absolutePath, err := canonicalPath(candidate.Path)
+	if err != nil {
+		return &CleanIssue{Status: "failed", Reason: fmt.Sprintf("resolve candidate path: %v", err), Bytes: candidate.Bytes}
+	}
+	if hasProtectedMetadataComponent(absolutePath) {
+		return &CleanIssue{Status: "skipped", Reason: "repository metadata paths are protected", Bytes: candidate.Bytes}
+	}
+	if root == "" {
+		return nil
+	}
+	if absolutePath == root || !pathWithinRoot(absolutePath, root) {
+		return &CleanIssue{Status: "skipped", Reason: "candidate is outside or equal to the scan root", Bytes: candidate.Bytes}
+	}
+	if info, err := os.Lstat(absolutePath); err == nil {
+		reparse, err := isReparsePoint(absolutePath)
+		if err != nil {
+			return &CleanIssue{Status: "failed", Reason: fmt.Sprintf("inspect candidate path %q: %v", absolutePath, err), Bytes: candidate.Bytes}
+		}
+		if info.Mode()&os.ModeSymlink != 0 || reparse {
+			return &CleanIssue{Status: "skipped", Reason: "symbolic links and reparse points are not cleanup candidates", Bytes: candidate.Bytes}
+		}
+	} else if !os.IsNotExist(err) {
+		return &CleanIssue{Status: "failed", Reason: fmt.Sprintf("inspect candidate path %q: %v", absolutePath, err), Bytes: candidate.Bytes}
+	}
+	for directory := filepath.Dir(absolutePath); ; directory = filepath.Dir(directory) {
+		info, err := os.Lstat(directory)
+		if err != nil {
+			return &CleanIssue{Status: "failed", Reason: fmt.Sprintf("inspect candidate parent %q: %v", directory, err), Bytes: candidate.Bytes}
+		}
+		reparse, err := isReparsePoint(directory)
+		if err != nil {
+			return &CleanIssue{Status: "failed", Reason: fmt.Sprintf("inspect candidate parent %q: %v", directory, err), Bytes: candidate.Bytes}
+		}
+		if info.Mode()&os.ModeSymlink != 0 || reparse {
+			return &CleanIssue{Status: "skipped", Reason: "symbolic link or reparse-point parent is protected", Bytes: candidate.Bytes}
+		}
+		if directory == root {
+			break
+		}
+		if filepath.Dir(directory) == directory {
+			return &CleanIssue{Status: "skipped", Reason: "candidate parent chain does not reach the scan root", Bytes: candidate.Bytes}
+		}
+	}
+	return nil
+}
+
+func hasProtectedMetadataComponent(path string) bool {
+	for _, component := range strings.Split(filepath.Clean(path), string(os.PathSeparator)) {
+		switch strings.ToLower(component) {
+		case ".git", ".hg", ".svn":
+			return true
+		}
+	}
+	return false
+}
+
+func verifyCandidateContents(candidate Candidate) (int64, os.FileInfo, *CleanIssue) {
 	info, err := os.Lstat(candidate.Path)
 	if err != nil {
 		if os.IsNotExist(err) {

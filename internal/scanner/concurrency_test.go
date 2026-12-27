@@ -282,3 +282,65 @@ func BenchmarkAnalyzeManyFiles(b *testing.B) {
 		})
 	}
 }
+
+func TestAnalyzeReturnsNoPartialReportWhenEntryBudgetExceeded(t *testing.T) {
+	root := t.TempDir()
+	for i := 0; i < 5; i++ {
+		dir := filepath.Join(root, "dir-"+strconv.Itoa(i))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for j := 0; j < 20; j++ {
+			path := filepath.Join(dir, "file-"+strconv.Itoa(j))
+			if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	limit := int64(12)
+	options := scannerTestOptions(root, 4)
+	options.MaxEntries = limit
+	report, err := AnalyzeWithOptions("analyze", options, nil)
+	if !errors.Is(err, ErrTraversalBudgetExceeded) {
+		t.Fatalf("Analyze error = %v, want ErrTraversalBudgetExceeded", err)
+	}
+	var budgetErr *TraversalBudgetError
+	if !errors.As(err, &budgetErr) {
+		t.Fatalf("Analyze error type = %T, want *TraversalBudgetError", err)
+	}
+	if budgetErr.Limit != limit || budgetErr.EntriesRead > limit+1 ||
+		budgetErr.EntriesQueued > limit || budgetErr.EntriesInspected > limit {
+		t.Fatalf("budget accounting exceeds bounds: %+v", budgetErr)
+	}
+	if budgetErr.EntriesRead <= limit || budgetErr.EntriesQueued == 0 || budgetErr.EntriesInspected == 0 {
+		t.Fatalf("oversized tree did not exercise the bounded scan: %+v", budgetErr)
+	}
+	if !reflect.DeepEqual(report, Report{}) {
+		t.Fatalf("budget error returned partial report: %+v", report)
+	}
+}
+
+func TestAnalyzeMaxEntriesAllowsExactBudget(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "only-file"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	options := scannerTestOptions(root, 1)
+	options.MaxEntries = 1
+	report, err := AnalyzeWithOptions("analyze", options, nil)
+	if err != nil {
+		t.Fatalf("exact-budget scan failed: %v", err)
+	}
+	if report.EntriesScanned != 1 {
+		t.Fatalf("entries scanned = %d, want 1", report.EntriesScanned)
+	}
+}
+
+func TestAnalyzeRejectsNegativeMaxEntries(t *testing.T) {
+	options := scannerTestOptions(t.TempDir(), 1)
+	options.MaxEntries = -1
+	if _, err := AnalyzeWithOptions("analyze", options, nil); err == nil {
+		t.Fatal("negative MaxEntries unexpectedly succeeded")
+	}
+}
