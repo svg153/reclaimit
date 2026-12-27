@@ -1,0 +1,10 @@
+# Orca workspace configuration for svg153/reclaimit.
+# Go 1.25.12 (go.mod); descarga de modulos en el worktree.
+scripts:
+  setup: 'go mod download'
+  archive: 'echo Workspace archived'
+setupAgentStartupPolicy: wait-for-setup
+defaultTabs:
+  - title: Agent
+  - title: Git status
+    command: git status --short
