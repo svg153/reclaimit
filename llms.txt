@@ -72,6 +72,10 @@ selection manifests.
 Cleanup plans contain real paths, require explicit `--dry-run` or `--yes`, and
 abort completely if any candidate no longer matches the scan snapshot.
 
+## Agent skill
+
+The portable end-user ReclaimIt skill is at `skills/reclaimit/SKILL.md`. [Install it manually](docs/user-skill-installation.md); it does not install or run the CLI. Its [synthetic prompt evaluations](skills/reclaimit/evals.md) cover read-only analysis, review-only classifications, dry runs, and explicit approval before applying a plan.
+
 ## Canonical links
 
 - [Website](https://svg153.github.io/reclaimit/)

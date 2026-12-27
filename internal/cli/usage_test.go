@@ -47,6 +47,15 @@ func TestUsageText_DiffTopic(t *testing.T) {
 	}
 }
 
+func TestUsageText_RulesValidateTopic(t *testing.T) {
+	text := UsageText("rules-validate")
+	for _, want := range []string{"rules list", "rules explain PATH", "rules validate", "--rules-file", "without network access", "--anonymous", "hides"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("expected rules help to contain %q, got:\n%s", want, text)
+		}
+	}
+}
+
 func TestUsageText_TrimsWhitespace(t *testing.T) {
 	text := UsageText("  analyze  ")
 	if !strings.Contains(text, "reclaimit analyze") {
@@ -102,5 +111,14 @@ func TestValidLogLevel_Empty(t *testing.T) {
 func TestValidLogLevel_TrimsWhitespace(t *testing.T) {
 	if !ValidLogLevel("  debug  ") {
 		t.Error("expected trimmed debug to be valid")
+	}
+}
+
+func TestUsageText_ClassifyTopic(t *testing.T) {
+	text := UsageText("classify")
+	for _, want := range []string{"reclaimit classify", "merged-safe", "unpushed-keep", "orphan-review", "cached-reachable-review", "unknown", "read-only", "verify-remote"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("expected classify help to contain %q, got:\n%s", want, text)
+		}
 	}
 }

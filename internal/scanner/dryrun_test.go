@@ -3,6 +3,8 @@ package scanner
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -18,7 +20,7 @@ func TestDryRunReturnsTotalWithoutDeleting(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 
-	candidates := []Candidate{{Path: target, Bytes: 1, IsDir: true}}
+	candidates := []Candidate{{root: root, Path: target, Bytes: 1, IsDir: true}}
 	deleted, err := DryRun(candidates)
 	if err != nil {
 		t.Fatalf("DryRun returned error: %v", err)
@@ -75,7 +77,7 @@ func TestDryRunPartialMissing(t *testing.T) {
 	mustMkdir(t, existing)
 
 	candidates := []Candidate{
-		{Path: existing, Bytes: 0, IsDir: true},
+		{root: root, Path: existing, Bytes: 0, IsDir: true},
 		{Path: "/tmp/nonexistent_dryrun_partial", Bytes: 999},
 	}
 	total, err := DryRun(candidates)
@@ -94,7 +96,7 @@ func TestDryRunDoesNotAffectClean(t *testing.T) {
 	mustMkdir(t, target)
 	mustWriteFile(t, filepath.Join(target, "dep.js"), "x")
 
-	candidates := []Candidate{{Path: target, Bytes: 1, IsDir: true}}
+	candidates := []Candidate{{root: root, Path: target, Bytes: 1, IsDir: true}}
 
 	// DryRun first — should not delete
 	drTotal, err := DryRun(candidates)
@@ -110,32 +112,43 @@ func TestDryRunDoesNotAffectClean(t *testing.T) {
 	}
 
 	// Now Clean — should delete
-	deleted, err := Clean(candidates)
+	result, err := CleanWithOptions(candidates, inactiveCleanOptions(CleanOptions{Root: root}))
 	if err != nil {
-		t.Fatalf("Clean: %v", err)
+		t.Fatalf("CleanWithOptions: %v", err)
 	}
-	if deleted != 1 {
-		t.Fatalf("clean deleted: want 1, got %d", deleted)
+	if result.DeletedBytes != 1 {
+		t.Fatalf("clean deleted: want 1, got %d", result.DeletedBytes)
 	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
 		t.Fatalf("target not deleted by Clean")
 	}
 }
 
-// TestDryRunPermissionError returns error on permission-denied.
+// TestDryRunPermissionError verifies that unreadable candidate data fails
+// closed where the host enforces Unix directory permissions.
 func TestDryRunPermissionError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission semantics; Windows access-denied is covered by injected operation failures")
+	}
+	if os.Getuid() == 0 {
+		t.Skip("root bypasses permission checks; injected operation failures cover the safety decision")
+	}
 	root := t.TempDir()
 	target := filepath.Join(root, "protected")
 	mustMkdir(t, target)
 	mustWriteFile(t, filepath.Join(target, "f.txt"), "x")
-
-	candidates := []Candidate{{Path: target, Bytes: 1, IsDir: true}}
-	total, err := DryRun(candidates)
-	if err != nil {
-		t.Fatalf("DryRun normal: %v", err)
+	if err := os.Chmod(target, 0); err != nil {
+		t.Fatal(err)
 	}
-	if total != 1 {
-		t.Fatalf("want 1, got %d", total)
+	t.Cleanup(func() { _ = os.Chmod(target, 0o700) })
+
+	candidates := []Candidate{{root: root, Path: target, Bytes: 1, IsDir: true}}
+	total, err := DryRun(candidates)
+	if err == nil || !strings.Contains(err.Error(), "dry-run failed") {
+		t.Fatalf("DryRun permission outcome = total %d, error %v; want a fail-closed error", total, err)
+	}
+	if total != 0 {
+		t.Fatalf("DryRun counted unreadable candidate bytes: %d", total)
 	}
 }
 
@@ -144,6 +157,7 @@ func TestDryRunWithRealScan(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "project")
 	mustMkdir(t, filepath.Join(repo, ".git"))
+	mustWriteFile(t, filepath.Join(repo, "package.json"), "{}")
 	mustMkdir(t, filepath.Join(repo, "node_modules", "pkg"))
 	mustWriteFile(t, filepath.Join(repo, "node_modules", "pkg", "bundle.js"), "a")
 
@@ -185,7 +199,7 @@ func TestDryRunReportShowsDeletedBytes(t *testing.T) {
 	mustMkdir(t, target)
 	mustWriteFile(t, filepath.Join(target, "dep.js"), "x")
 
-	candidates := []Candidate{{Path: target, Bytes: 1, IsDir: true}}
+	candidates := []Candidate{{root: root, Path: target, Bytes: 1, IsDir: true}}
 	deleted, err := DryRun(candidates)
 	if err != nil {
 		t.Fatalf("DryRun: %v", err)
