@@ -39,13 +39,63 @@ func TestCleanupPlanRoundTripAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.Action != "delete" || plan.SchemaVersion != CleanupPlanSchemaVersion || len(plan.Candidates) != 1 {
+	if plan.Action != "delete" || plan.SchemaVersion != CleanupPlanSchemaVersion || plan.RuleCatalogVersion != RuleCatalogVersion || len(plan.Candidates) != 1 {
 		t.Fatalf("unexpected cleanup plan: %+v", plan)
+	}
+	if plan.PolicyVersion != PolicyVersion || plan.PolicyFingerprint == "" {
+		t.Fatalf("cleanup plan omitted policy identity: %+v", plan)
 	}
 	selected, mismatches, err := ValidateCleanupPlan(plan, root, []Candidate{candidate})
 	if err != nil || len(mismatches) != 0 || len(selected) != 1 {
 		t.Fatalf("cleanup plan validation failed: selected=%+v mismatches=%+v err=%v", selected, mismatches, err)
 	}
+}
+
+func TestCleanupPlanRejectsStalePolicyFingerprint(t *testing.T) {
+	root := t.TempDir()
+	candidate := Candidate{Path: filepath.Join(root, "node_modules"), Group: root, CategoryKey: "node-modules", Bytes: 5, policy: "candidate-fingerprint", policyVersion: PolicyVersion, policySnapshot: PolicyFingerprint(ProfileBalanced)}
+	plan, err := NewCleanupPlan(root, []Candidate{candidate})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.PolicyFingerprint = "stale-policy"
+	if _, _, err := ValidateCleanupPlan(plan, root, []Candidate{candidate}); err == nil || !strings.Contains(err.Error(), "policy") {
+		t.Fatalf("stale policy was accepted, err=%v", err)
+	}
+}
+
+func TestCleanupPlanWithPolicyAndCandidateSnapshot(t *testing.T) {
+	root := t.TempDir()
+	profile := ProfileConservative
+	fingerprint := PolicyFingerprint(profile)
+	candidate := Candidate{Path: filepath.Join(root, "node_modules"), Group: root, CategoryKey: "node-modules", Bytes: 5, policy: "candidate-fp", policyVersion: PolicyVersion, policySnapshot: fingerprint}
+	path := filepath.Join(root, "conservative-plan.json")
+	if err := WriteCleanupPlanWithPolicy(path, root, []Candidate{candidate}, PolicyVersion, fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := ReadCleanupPlan(path)
+	if err != nil || plan.PolicyFingerprint != fingerprint || plan.PolicyVersion != PolicyVersion {
+		t.Fatalf("policy plan read = %+v, %v", plan, err)
+	}
+	if _, _, err := ValidateCleanupPlan(plan, root, []Candidate{candidate}); err != nil {
+		t.Fatalf("valid plan rejected: %v", err)
+	}
+	if _, err := NewCleanupPlanWithPolicy(root, []Candidate{candidate}, PolicyVersion, PolicyFingerprint(ProfileBalanced)); err == nil {
+		t.Fatal("plan accepted candidates scanned under a different policy")
+	}
+	if _, err := NewCleanupPlanWithPolicy(root, nil, PolicyVersion+1, fingerprint); err == nil {
+		t.Fatal("plan accepted unsupported policy version")
+	}
+	if _, err := NewCleanupPlanWithPolicy(root, nil, PolicyVersion, ""); err == nil {
+		t.Fatal("plan accepted an empty policy fingerprint")
+	}
+	if err := WriteCleanupPlanWithPolicy(filepath.Join(root, "invalid.json"), root, []Candidate{candidateWithStalePolicy(root)}, PolicyVersion, fingerprint); err == nil {
+		t.Fatal("write accepted candidates from a different policy snapshot")
+	}
+}
+
+func candidateWithStalePolicy(root string) Candidate {
+	return Candidate{Path: filepath.Join(root, "stale"), policyVersion: PolicyVersion, policySnapshot: "stale"}
 }
 
 func TestCleanupPlanRejectsTraversalCandidate(t *testing.T) {
@@ -79,10 +129,14 @@ func TestCleanupPlanReportsWriteAndEncodeErrors(t *testing.T) {
 func TestReadCleanupPlanRejectsInvalidFiles(t *testing.T) {
 	root := t.TempDir()
 	for name, content := range map[string]string{
-		"invalid-json": `{`,
-		"bad-schema":   `{"schema_version":2,"root":"/tmp","action":"delete"}`,
-		"bad-action":   `{"schema_version":1,"root":"/tmp","action":"inspect"}`,
-		"missing-root": `{"schema_version":1,"action":"delete"}`,
+		"invalid-json":    `{`,
+		"old-schema":      `{"schema_version":1,"root":"/tmp","action":"delete"}`,
+		"bad-schema":      `{"schema_version":4,"root":"/tmp","action":"delete"}`,
+		"missing-policy":  `{"schema_version":3,"rule_catalog_version":2,"root":"/tmp","action":"delete"}`,
+		"bad-action":      `{"schema_version":3,"rule_catalog_version":2,"policy_version":1,"policy_fingerprint":"abc","root":"/tmp","action":"inspect"}`,
+		"missing-root":    `{"schema_version":3,"rule_catalog_version":2,"policy_version":1,"policy_fingerprint":"abc","action":"delete"}`,
+		"old-catalog":     `{"schema_version":3,"rule_catalog_version":1,"policy_version":1,"policy_fingerprint":"abc","root":"/tmp","action":"delete"}`,
+		"missing-catalog": `{"schema_version":3,"policy_version":1,"policy_fingerprint":"abc","root":"/tmp","action":"delete"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(root, name+".json")
@@ -110,6 +164,11 @@ func TestValidateCleanupPlanRejectsInvalidValues(t *testing.T) {
 		t.Fatalf("expected schema error, got %v", err)
 	}
 	plan.SchemaVersion = CleanupPlanSchemaVersion
+	plan.RuleCatalogVersion = RuleCatalogVersion + 1
+	if _, _, err := ValidateCleanupPlan(plan, root, nil); err == nil || !strings.Contains(err.Error(), "rule catalog version") {
+		t.Fatalf("expected catalog version error, got %v", err)
+	}
+	plan.RuleCatalogVersion = RuleCatalogVersion
 	plan.Action = "inspect"
 	if _, _, err := ValidateCleanupPlan(plan, root, nil); err == nil || !strings.Contains(err.Error(), "unsupported cleanup plan action") {
 		t.Fatalf("expected action error, got %v", err)

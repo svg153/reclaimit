@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -14,15 +15,42 @@ import (
 	"time"
 
 	"github.com/svg153/reclaimit/internal/filesystem"
+	"github.com/svg153/reclaimit/internal/process"
 )
 
 const defaultWorkers = 8
 
+// ErrTraversalBudgetExceeded is returned when MaxEntries prevents a complete scan.
+var ErrTraversalBudgetExceeded = errors.New("traversal entry budget exceeded")
+
+// TraversalBudgetError reports bounded work completed before the scan was stopped.
+type TraversalBudgetError struct {
+	Limit            int64
+	EntriesRead      int64
+	EntriesQueued    int64
+	EntriesInspected int64
+}
+
+func (e *TraversalBudgetError) Error() string {
+	return fmt.Sprintf("%v (limit %d)", ErrTraversalBudgetExceeded, e.Limit)
+}
+
+func (e *TraversalBudgetError) Unwrap() error { return ErrTraversalBudgetExceeded }
+
+type directoryReader interface {
+	ReadDir(int) ([]os.DirEntry, error)
+	Close() error
+}
+
+const directoryReadChunk = 64
+
 // AnalyzeOptions are scanner-specific options independent from CLI routing.
 // MaxDepth is the maximum traversal depth below Root; zero means unlimited.
 // Workers controls the traversal-wide worker pool.
+// MaxEntries caps discovered entries; zero means unlimited.
 type AnalyzeOptions struct {
 	Root              string
+	Catalog           RuleCatalog
 	GroupMode         string
 	GroupDepth        int
 	TopFiles          int
@@ -31,9 +59,13 @@ type AnalyzeOptions struct {
 	MinCandidateSize  int64
 	MaxDepth          int
 	Workers           int
+	MaxEntries        int64
 	OlderThan         time.Duration
 	InactiveProjects  time.Duration
+	TargetPlanning    bool
 	RiskProfile       string
+	ProjectPolicyFile string
+	ProcessAdapter    process.Adapter
 	IncludeCategories []string
 	ExcludeCategories []string
 	ExcludeGroups     []string
@@ -51,6 +83,7 @@ type projectActivity struct {
 	latestActivity time.Time
 	generatedBytes int64
 	generatedCount int
+	activityState  process.State
 }
 
 type scanChildResult struct {
@@ -87,12 +120,14 @@ type directoryState struct {
 
 type scanOperations struct {
 	lstat   func(string) (os.FileInfo, error)
-	readDir func(string) ([]os.DirEntry, error)
+	openDir func(string) (directoryReader, error)
 }
 
 var defaultScanOperations = scanOperations{
-	lstat:   os.Lstat,
-	readDir: os.ReadDir,
+	lstat: os.Lstat,
+	openDir: func(path string) (directoryReader, error) {
+		return os.Open(path)
+	},
 }
 
 func AnalyzeWithOptions(command string, opts AnalyzeOptions, logger *slog.Logger) (Report, error) {
@@ -105,7 +140,10 @@ func AnalyzeWithContext(ctx context.Context, command string, opts AnalyzeOptions
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
 	}
-	if err := validateCategoryFilters(opts.IncludeCategories, opts.ExcludeCategories); err != nil {
+	if opts.Catalog.Version == 0 {
+		opts.Catalog = BuiltInRuleCatalog()
+	}
+	if err := validateCategoryFiltersForCatalog(opts.IncludeCategories, opts.ExcludeCategories, opts.Catalog); err != nil {
 		return Report{}, err
 	}
 	if err := validateRiskProfile(opts.RiskProfile); err != nil {
@@ -120,6 +158,9 @@ func AnalyzeWithContext(ctx context.Context, command string, opts AnalyzeOptions
 	if opts.MaxDepth < 0 {
 		return Report{}, fmt.Errorf("max depth must be >= 0")
 	}
+	if opts.MaxEntries < 0 {
+		return Report{}, fmt.Errorf("max entries must be >= 0")
+	}
 	if opts.Workers <= 0 {
 		opts.Workers = defaultWorkers
 	}
@@ -133,9 +174,20 @@ func AnalyzeWithContext(ctx context.Context, command string, opts AnalyzeOptions
 	}
 
 	started := time.Now()
+	projectPolicy := ProjectPolicy{Overrides: map[string]ProjectOverride{}}
+	if opts.ProjectPolicyFile != "" {
+		projectPolicy, err = LoadProjectPolicy(opts.ProjectPolicyFile, opts.Root)
+		if err != nil {
+			return Report{}, err
+		}
+	}
+	policyFingerprint := PolicyFingerprintWithProject(legacyProfile(opts.RiskProfile), projectPolicy.Fingerprint)
 	report := Report{
-		Command: command,
-		Root:    opts.Root,
+		Command:            command,
+		Root:               opts.Root,
+		RuleCatalogVersion: RuleCatalogVersion,
+		PolicyVersion:      PolicyVersion,
+		PolicyFingerprint:  policyFingerprint,
 	}
 	filesystemBytes, freeBytes, availableBytes := filesystem.FilesystemUsage(opts.Root)
 	report.FilesystemBytes = filesystemBytes
@@ -152,9 +204,10 @@ func AnalyzeWithContext(ctx context.Context, command string, opts AnalyzeOptions
 		logger:         logger,
 		operations:     defaultScanOperations,
 		projects:       make(map[string]*projectActivity),
+		projectPolicy:  projectPolicy,
 	}
 
-	entries, err := sc.operations.readDir(opts.Root)
+	entries, err := sc.readDir(ctx, opts.Root)
 	if err != nil {
 		return Report{}, err
 	}
@@ -185,6 +238,18 @@ func AnalyzeWithContext(ctx context.Context, command string, opts AnalyzeOptions
 	if opts.OlderThan > 0 {
 		FilterCandidatesByAge(&report, opts.OlderThan, time.Now().UTC())
 	}
+	if opts.InactiveProjects > 0 || opts.TargetPlanning {
+		if opts.ProcessAdapter == nil {
+			opts.ProcessAdapter = process.NewAdapter()
+			sc.opts.ProcessAdapter = opts.ProcessAdapter
+		}
+		if err := sc.inspectProjectActivity(ctx); err != nil {
+			return Report{}, err
+		}
+		if opts.InactiveProjects > 0 {
+			report.InactiveProjects = sc.inactiveProjects(time.Now().UTC().Add(-opts.InactiveProjects))
+		}
+	}
 	SortCandidates(report.Candidates)
 	report.CandidateBytes = SumCandidateBytes(report.Candidates)
 	report.CategorySummaries = SummarizeCategories(report.Candidates)
@@ -195,9 +260,6 @@ func AnalyzeWithContext(ctx context.Context, command string, opts AnalyzeOptions
 	report.EntriesSkipped = sc.entriesSkipped.Load()
 	report.TruncatedDirectories = sc.truncatedDirectories.Load()
 	report.MaxDepthReached = int(sc.maxDepthReached.Load())
-	if opts.InactiveProjects > 0 {
-		report.InactiveProjects = sc.inactiveProjects(time.Now().UTC().Add(-opts.InactiveProjects))
-	}
 	logger.Info("scan completed",
 		"candidates", len(report.Candidates),
 		"reclaimable_bytes", report.CandidateBytes,
@@ -223,12 +285,78 @@ type scanContext struct {
 	logger         *slog.Logger
 	operations     scanOperations
 	projects       map[string]*projectActivity
+	projectPolicy  ProjectPolicy
 
 	mu                   sync.Mutex
+	budgetMu             sync.Mutex
+	budgetExceeded       bool
+	entriesRead          atomic.Int64
+	entriesQueued        atomic.Int64
+	entriesInspected     atomic.Int64
 	entriesScanned       atomic.Int64
 	entriesSkipped       atomic.Int64
 	truncatedDirectories atomic.Int64
 	maxDepthReached      atomic.Int64
+}
+
+func (sc *scanContext) readDir(ctx context.Context, path string) (entries []os.DirEntry, err error) {
+	if sc.opts.MaxEntries > 0 {
+		sc.budgetMu.Lock()
+		defer sc.budgetMu.Unlock()
+		if sc.budgetExceeded {
+			return nil, sc.traversalBudgetError()
+		}
+	}
+	reader, err := sc.operations.openDir(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := reader.Close(); err == nil && closeErr != nil {
+			err = closeErr
+		}
+	}()
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		chunkSize := directoryReadChunk
+		remaining := int64(0)
+		if sc.opts.MaxEntries > 0 {
+			remaining = sc.opts.MaxEntries - sc.entriesRead.Load()
+			if remaining < 0 {
+				remaining = 0
+			}
+			if remaining < int64(chunkSize) {
+				chunkSize = int(remaining + 1)
+			}
+		}
+		chunk, readErr := reader.ReadDir(chunkSize)
+		sc.entriesRead.Add(int64(len(chunk)))
+		if sc.opts.MaxEntries > 0 && int64(len(chunk)) > remaining {
+			sc.budgetExceeded = true
+			return nil, sc.traversalBudgetError()
+		}
+		entries = append(entries, chunk...)
+		if errors.Is(readErr, io.EOF) {
+			return entries, nil
+		}
+		if readErr != nil {
+			return nil, readErr
+		}
+		if len(chunk) == 0 {
+			return nil, fmt.Errorf("directory read returned no entries without EOF")
+		}
+	}
+}
+
+func (sc *scanContext) traversalBudgetError() *TraversalBudgetError {
+	return &TraversalBudgetError{
+		Limit:            sc.opts.MaxEntries,
+		EntriesRead:      sc.entriesRead.Load(),
+		EntriesQueued:    sc.entriesQueued.Load(),
+		EntriesInspected: sc.entriesInspected.Load(),
+	}
 }
 
 func (sc *scanContext) scanTree(ctx context.Context, parent string, entries []os.DirEntry) ([]scanChildResult, error) {
@@ -257,7 +385,7 @@ func (sc *scanContext) scanTree(ctx context.Context, parent string, entries []os
 					if !ok {
 						return
 					}
-					inspection := sc.inspect(task)
+					inspection := sc.inspect(ctx, task)
 					select {
 					case results <- inspection:
 					case <-ctx.Done():
@@ -278,6 +406,7 @@ func (sc *scanContext) scanTree(ctx context.Context, parent string, entries []os
 			depth:    1,
 		})
 		nextID++
+		sc.entriesQueued.Add(1)
 	}
 
 	states := make(map[int]*directoryState)
@@ -285,8 +414,11 @@ func (sc *scanContext) scanTree(ctx context.Context, parent string, entries []os
 
 	finalizeDirectory := func(state *directoryState) {
 		if state.dirIsCandidate && (!state.task.inCandidateDir || len(state.dirCategory.DirectoryPaths) > 0) &&
-			IncludeCategory(state.dirCategory.Key, sc.includeSet, sc.excludeSet) && IncludeRiskProfile(state.dirCategory, sc.opts.RiskProfile) && state.summary.bytes >= sc.opts.MinCandidateSize {
+			hasCategoryEvidenceInCatalog(ctx, state.task.path, state.dirCategory.Key, sc.opts.Root, sc.opts.Catalog) &&
+			(!isCustomRuleID(state.dirCategory.Key) || !isProtectedUserDataPath(state.task.path)) &&
+			IncludeCandidate(state.dirCategory, sc.includeSet, sc.excludeSet, sc.opts.RiskProfile) && state.summary.bytes >= sc.opts.MinCandidateSize {
 			sc.addCandidate(Candidate{
+				root:        sc.opts.Root,
 				Category:    state.dirCategory.Display,
 				CategoryKey: state.dirCategory.Key,
 				Path:        state.task.path,
@@ -342,6 +474,11 @@ func (sc *scanContext) scanTree(ctx context.Context, parent string, entries []os
 			queue = queue[1:]
 		case inspection := <-results:
 			if inspection.err != nil {
+				if errors.Is(inspection.err, ErrTraversalBudgetExceeded) {
+					cancel()
+					stopWorkers()
+					return nil, inspection.err
+				}
 				sc.skip(inspection.task.path, inspection.err)
 				complete(inspection.task.parentID, inspection.task.path, scanSummary{})
 				continue
@@ -373,6 +510,7 @@ func (sc *scanContext) scanTree(ctx context.Context, parent string, entries []os
 					depth:          state.task.depth + 1,
 				})
 				nextID++
+				sc.entriesQueued.Add(1)
 			}
 		}
 	}
@@ -381,8 +519,9 @@ func (sc *scanContext) scanTree(ctx context.Context, parent string, entries []os
 	return collected, nil
 }
 
-func (sc *scanContext) inspect(task scanTask) scanInspection {
+func (sc *scanContext) inspect(ctx context.Context, task scanTask) scanInspection {
 	inspection := scanInspection{task: task}
+	sc.entriesInspected.Add(1)
 	info, err := sc.operations.lstat(task.path)
 	if err != nil {
 		inspection.err = err
@@ -402,9 +541,9 @@ func (sc *scanContext) inspect(task scanTask) scanInspection {
 	if info.IsDir() {
 		inspection.isDirectory = true
 		inspection.summary.modifiedAt = info.ModTime()
-		inspection.dirCategory, inspection.dirIsCandidate = MatchDirectory(task.path)
+		inspection.dirCategory, inspection.dirIsCandidate = MatchDirectoryWithEvidence(task.path, sc.opts.Root, sc.opts.Catalog)
 		inspection.nextInCandidate = task.inCandidateDir || inspection.dirIsCandidate
-		inspection.entries, inspection.err = sc.operations.readDir(task.path)
+		inspection.entries, inspection.err = sc.readDir(ctx, task.path)
 		if filepath.Base(task.path) == ".git" {
 			sc.recordProjectMarker(filepath.Dir(task.path), info.ModTime())
 		}
@@ -413,19 +552,24 @@ func (sc *scanContext) inspect(task scanTask) scanInspection {
 	if !info.Mode().IsRegular() {
 		return inspection
 	}
-	inspection.summary = sc.scanFile(task.path, info, task.inCandidateDir)
+	inspection.summary = sc.scanFile(ctx, task.path, info, task.inCandidateDir)
 	return inspection
 }
 
-func (sc *scanContext) scanFile(path string, info os.FileInfo, inCandidateDir bool) scanSummary {
+func (sc *scanContext) scanFile(ctx context.Context, path string, info os.FileInfo, inCandidateDir bool) scanSummary {
 	size := info.Size()
 	sc.mu.Lock()
 	sc.report.TopFiles = PushTop(sc.report.TopFiles, PathSize{Path: path, Bytes: size}, sc.opts.TopFiles)
 	sc.mu.Unlock()
 
-	fileCategory, fileIsCandidate := MatchFile(path)
-	if fileIsCandidate && !inCandidateDir && IncludeCategory(fileCategory.Key, sc.includeSet, sc.excludeSet) && IncludeRiskProfile(fileCategory, sc.opts.RiskProfile) && size >= sc.opts.MinCandidateSize {
+	fileCategory, fileIsCandidate := MatchFileForCatalog(path, sc.opts.Catalog)
+	customFileEvidence := true
+	if fileIsCandidate && isCustomRuleID(fileCategory.Key) {
+		customFileEvidence = hasCategoryEvidenceInCatalog(ctx, path, fileCategory.Key, sc.opts.Root, sc.opts.Catalog) && !isProtectedUserDataPath(path)
+	}
+	if fileIsCandidate && customFileEvidence && !inCandidateDir && IncludeCandidate(fileCategory, sc.includeSet, sc.excludeSet, sc.opts.RiskProfile) && size >= sc.opts.MinCandidateSize {
 		sc.addCandidate(Candidate{
+			root:        sc.opts.Root,
 			Category:    fileCategory.Display,
 			CategoryKey: fileCategory.Key,
 			Path:        path,
@@ -447,6 +591,25 @@ func (sc *scanContext) scanFile(path string, info os.FileInfo, inCandidateDir bo
 	return scanSummary{bytes: size, modifiedAt: info.ModTime()}
 }
 
+func isCustomRuleID(id string) bool {
+	if id == "" {
+		return false
+	}
+	_, builtIn := builtInRuleByID(id)
+	return !builtIn
+}
+
+func isProtectedUserDataPath(path string) bool {
+	parts := strings.FieldsFunc(filepath.Clean(path), func(r rune) bool { return r == '/' || r == '\\' })
+	for _, part := range parts {
+		switch strings.ToLower(part) {
+		case ".ssh", ".aws", ".gnupg", ".kube", ".azure":
+			return true
+		}
+	}
+	return false
+}
+
 func (sc *scanContext) groupFor(path string) string {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
@@ -456,6 +619,16 @@ func (sc *scanContext) groupFor(path string) string {
 func (sc *scanContext) addCandidate(candidate Candidate) {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
+	candidate.policyVersion = PolicyVersion
+	candidate.policySnapshot = sc.report.PolicyFingerprint
+	if rule, ok := ruleByID(sc.opts.Catalog, candidate.CategoryKey); ok {
+		candidate.RegenerationCost = RegenerationCost(rule.Cost)
+		candidate.policy = fingerprintCandidatePolicySnapshot(candidate.policySnapshot, rule)
+		if override, found := sc.projectPolicy.OverrideFor(candidate.Path); found {
+			candidate.ProjectOverride = override.Mode
+			candidate.PolicyReviewOnly = true
+		}
+	}
 	key := candidate.CategoryKey + ":" + candidate.Path
 	if _, exists := sc.candidateByKey[key]; exists {
 		return
@@ -504,17 +677,74 @@ func (sc *scanContext) inactiveProjects(cutoff time.Time) []InactiveProject {
 		if !project.hasMarker || project.generatedCount == 0 || project.latestActivity.IsZero() || !project.latestActivity.Before(cutoff) {
 			continue
 		}
+		if project.activityState == process.StateActive || project.activityState == process.StateRecent {
+			continue
+		}
+		reason := "project markers and relevant source files are older than the configured threshold; review generated artifacts manually"
+		if project.activityState != process.StateInactive {
+			reason = "process activity could not be verified; review generated artifacts manually"
+		}
 		projects = append(projects, InactiveProject{
 			Path:           project.path,
 			GeneratedBytes: project.generatedBytes,
 			GeneratedCount: project.generatedCount,
 			LastActivity:   project.latestActivity,
+			ActivityState:  project.activityState,
 			ReviewOnly:     true,
-			Reason:         "project markers and relevant source files are older than the configured threshold; review generated artifacts manually",
+			Reason:         reason,
 		})
 	}
 	sort.Slice(projects, func(i, j int) bool { return projects[i].Path < projects[j].Path })
 	return projects
+}
+
+func (sc *scanContext) inspectProjectActivity(ctx context.Context) error {
+	sc.mu.Lock()
+	projects := make([]*projectActivity, 0, len(sc.projects))
+	for _, project := range sc.projects {
+		projects = append(projects, project)
+	}
+	sc.mu.Unlock()
+
+	for _, project := range projects {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		evidence, err := sc.opts.ProcessAdapter.Inspect(ctx, project.path)
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			evidence = process.Evidence{State: process.StateUnknown}
+		}
+		evidence = evidence.Normalize()
+		if evidence.State == process.StateActive && !hasVerifiedProcessMatch(project.path, evidence.Matches) {
+			evidence = process.Evidence{State: process.StateUnknown}
+		}
+		sc.mu.Lock()
+		project.activityState = evidence.State
+		for i := range sc.report.Candidates {
+			if sc.report.Candidates[i].Group == project.path {
+				sc.report.Candidates[i].ActivityState = evidence.State
+			}
+		}
+		sc.mu.Unlock()
+	}
+	return nil
+}
+
+func hasVerifiedProcessMatch(projectRoot string, matches []process.ProcessContext) bool {
+	for _, match := range matches {
+		if !filepath.IsAbs(match.WorkingDirectory) || !pathWithinRoot(match.WorkingDirectory, projectRoot) {
+			continue
+		}
+		root, rootErr := filepath.EvalSymlinks(projectRoot)
+		workingDirectory, workingErr := filepath.EvalSymlinks(match.WorkingDirectory)
+		if rootErr == nil && workingErr == nil && pathWithinRoot(workingDirectory, root) {
+			return true
+		}
+	}
+	return false
 }
 
 func isProjectMarker(name string) bool {

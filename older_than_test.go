@@ -20,9 +20,12 @@ func TestRunAnalyzeOlderThanFiltersCandidates(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(path, "package.json"), []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(filepath.Dir(path), "package.json"), []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	now := time.Now()
-	for _, path := range []string{stale, filepath.Join(stale, "package.json")} {
+	for _, path := range []string{stale, filepath.Join(stale, "package.json"), filepath.Join(filepath.Dir(stale), "package.json")} {
 		if err := os.Chtimes(path, now.Add(-48*time.Hour), now.Add(-48*time.Hour)); err != nil {
 			t.Fatal(err)
 		}

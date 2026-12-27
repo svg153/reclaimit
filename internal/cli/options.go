@@ -48,8 +48,16 @@ type Options struct {
 	SelectionImport   string
 	PlanExport        string
 	PlanImport        string
+	TargetFreeBytes   int64
+	TargetFreeSet     bool
 	OutFile           string
 	IgnoreFile        string
+	RulesFile         string
+	ProjectPolicyFile string
+	RulePath          string
+	HistoryID         string
+	HistoryItemID     string
+	Destination       string
 	IncludeCategories []string
 	ExcludeCategories []string
 	ExcludeGroups     []string
@@ -58,6 +66,7 @@ type Options struct {
 	DryRun            bool
 	Quiet             bool
 	Anonymous         bool
+	VerifyRemote      bool
 	LogLevel          string
 	Logger            *slog.Logger
 }
@@ -81,6 +90,71 @@ func ParseConfig(args []string) (Options, error) {
 
 	if len(args) > 0 {
 		switch args[0] {
+		case "history":
+			if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
+				cfg.Command, cfg.HelpTopic = "help", "history"
+				return cfg, nil
+			}
+			if len(args) < 2 {
+				return cfg, errors.New("history requires list, show, or restore")
+			}
+			switch args[1] {
+			case "list":
+				cfg.Command = "history-list"
+				args = args[2:]
+			case "restore":
+				if len(args) == 3 && (args[2] == "-h" || args[2] == "--help") {
+					cfg.Command, cfg.HelpTopic = "help", "history-restore"
+					return cfg, nil
+				}
+				cfg.Command = "history-restore"
+				args = args[2:]
+			case "show":
+				if len(args) == 3 && (args[2] == "-h" || args[2] == "--help") {
+					cfg.Command, cfg.HelpTopic = "help", "history-show"
+					return cfg, nil
+				}
+				cfg.Command = "history-show"
+				args = args[2:]
+			default:
+				return cfg, fmt.Errorf("unsupported history subcommand %q", args[1])
+			}
+		case "rules":
+			if len(args) < 2 {
+				return cfg, fmt.Errorf("rules requires list, validate, or explain")
+			}
+			switch args[1] {
+			case "validate":
+				cfg.Command = "rules-validate"
+				args = args[2:]
+			case "list":
+				cfg.Command = "rules-list"
+				args = args[2:]
+			case "explain":
+				if len(args) == 3 && (args[2] == "-h" || args[2] == "--help") {
+					cfg.Command = "help"
+					cfg.HelpTopic = "rules-explain"
+					return cfg, nil
+				}
+				if len(args) < 3 || strings.HasPrefix(args[2], "-") {
+					return cfg, fmt.Errorf("rules explain requires a path")
+				}
+				cfg.Command = "rules-explain"
+				cfg.RulePath = args[2]
+				args = args[3:]
+			default:
+				return cfg, fmt.Errorf("unsupported rules subcommand %q", args[1])
+			}
+		case "providers":
+			if len(args) == 3 && (args[2] == "-h" || args[2] == "--help") {
+				cfg.Command, cfg.HelpTopic = "help", "providers-docker"
+				return cfg, nil
+			}
+			if len(args) < 2 || args[1] != "docker" {
+				return cfg, errors.New("providers requires the docker provider")
+			}
+			cfg.Command = "providers-docker"
+			args = args[2:]
 		case "help":
 			if len(args) > 2 {
 				return cfg, fmt.Errorf("unexpected arguments after help topic: %q", strings.Join(args[2:], " "))
@@ -118,7 +192,7 @@ func ParseConfig(args []string) (Options, error) {
 			cfg.DiffBefore = args[1]
 			cfg.DiffAfter = args[2]
 			return cfg, nil
-		case "analyze", "clean", "doctor", "tui":
+		case "analyze", "clean", "classify", "doctor", "tui":
 			cfg.Command = args[0]
 			args = args[1:]
 		default:
@@ -142,6 +216,13 @@ func ParseConfig(args []string) (Options, error) {
 	}
 
 	fs.StringVar(&cfg.Root, "root", cfg.Root, "path to scan")
+	if cfg.Command == "history-show" || cfg.Command == "history-restore" {
+		fs.StringVar(&cfg.HistoryID, "id", "", "cleanup history operation ID")
+	}
+	if cfg.Command == "history-restore" {
+		fs.StringVar(&cfg.HistoryItemID, "item-id", "", "quarantined history item ID")
+		fs.StringVar(&cfg.Destination, "destination", "", "new destination path inside the recorded root")
+	}
 	fs.StringVar(&cfg.Format, "format", cfg.Format, "output format: plain, markdown or json")
 	fs.StringVar(&cfg.GroupMode, "group-mode", cfg.GroupMode, "group candidates by repo or depth")
 	fs.IntVar(&cfg.GroupDepth, "group-depth", cfg.GroupDepth, "depth to use when group-mode=depth")
@@ -158,15 +239,20 @@ func ParseConfig(args []string) (Options, error) {
 	fs.IntVar(&cfg.Workers, "workers", cfg.Workers, "maximum concurrent workers across the complete traversal")
 	fs.StringVar(&cfg.OutFile, "out", "", "write the report to a file")
 	fs.StringVar(&cfg.IgnoreFile, "ignore-file", "", "path to a .reclaimitignore file with exclusion rules")
+	fs.StringVar(&cfg.RulesFile, "rules-file", "", "explicit path to a local JSON rule pack")
+	fs.StringVar(&cfg.ProjectPolicyFile, "project-policy", "", "explicit path to a local project keep/review policy")
 	fs.StringVar(&cfg.SelectionExport, "export-selection", "", "write the reviewed selection to a versioned JSON manifest")
 	fs.StringVar(&cfg.SelectionImport, "import-selection", "", "load and validate a versioned JSON selection manifest")
 	fs.StringVar(&cfg.PlanExport, "export-plan", "", "write a reviewed cleanup plan for a later dry run or apply")
+	targetFreeBytes := int64(-1 << 63)
+	fs.Int64Var(&targetFreeBytes, "target-free-bytes", -1<<63, "plan candidates to reach this available free-space target (requires --export-plan)")
 	fs.StringVar(&cfg.PlanImport, "plan", "", "load and validate a cleanup plan for clean")
 	fs.BoolVar(&cfg.Yes, "yes", false, "confirm destructive cleanup when using clean")
 	fs.StringVar(&cfg.LogLevel, "log-level", cfg.LogLevel, "log verbosity sent to stderr: debug, info, warn or error")
 	fs.BoolVar(&cfg.DryRun, "dry-run", false, "preview cleanup without deleting files")
 	fs.BoolVar(&cfg.Quiet, "quiet", false, "suppress non-essential output (sets log level to error)")
 	fs.BoolVar(&cfg.Anonymous, "anonymous", false, "redact root, path, and group values in generated reports")
+	fs.BoolVar(&cfg.VerifyRemote, "verify-remote", false, "explicitly query configured remotes during classify (uses network; never updates refs)")
 
 	includeCategories := stringList{}
 	excludeCategories := stringList{}
@@ -188,6 +274,13 @@ func ParseConfig(args []string) (Options, error) {
 	if fs.NArg() > 0 {
 		return cfg, fmt.Errorf("unexpected positional arguments: %q", strings.Join(fs.Args(), " "))
 	}
+	if targetFreeBytes < 0 && targetFreeBytes != -1<<63 {
+		return cfg, errors.New("--target-free-bytes must be non-negative")
+	}
+	if targetFreeBytes >= 0 {
+		cfg.TargetFreeBytes = targetFreeBytes
+		cfg.TargetFreeSet = true
+	}
 
 	cfg.IncludeCategories = append(cfg.IncludeCategories, includeCategories...)
 	cfg.ExcludeCategories = append(cfg.ExcludeCategories, excludeCategories...)
@@ -202,8 +295,43 @@ func ParseConfig(args []string) (Options, error) {
 	if cfg.PlanImport != "" && cfg.Command != "clean" {
 		return cfg, errors.New("--plan is only supported with clean")
 	}
+	if cfg.TargetFreeSet && (cfg.Command != "analyze" || cfg.PlanExport == "") {
+		return cfg, errors.New("--target-free-bytes requires analyze and --export-plan")
+	}
+	if cfg.Command == "rules-validate" && cfg.RulesFile == "" {
+		return cfg, errors.New("rules validate requires --rules-file")
+	}
+	if cfg.RulesFile != "" && cfg.Command != "rules-validate" && cfg.Command != "rules-list" && cfg.Command != "rules-explain" && cfg.Command != "analyze" && cfg.Command != "clean" {
+		return cfg, errors.New("--rules-file is supported only with analyze, clean, and rules commands")
+	}
+	if cfg.ProjectPolicyFile != "" && cfg.Command != "analyze" && cfg.Command != "clean" && cfg.Command != "tui" {
+		return cfg, errors.New("--project-policy is supported only with analyze, clean, and tui")
+	}
+	if (cfg.Command == "rules-list" || cfg.Command == "rules-explain") && cfg.Format == "markdown" {
+		return cfg, errors.New("rules list and explain support plain or json output")
+	}
+	if cfg.Command == "providers-docker" && cfg.Format == "markdown" {
+		return cfg, errors.New("providers docker supports plain or json output")
+	}
 
-	if cfg.Format != "plain" && cfg.Format != "markdown" && cfg.Format != "json" {
+	if (cfg.Command == "history-list" || cfg.Command == "history-show") && cfg.Format == "markdown" {
+		return cfg, errors.New("history commands support plain or json output")
+	}
+	if cfg.Command == "history-show" && cfg.HistoryID == "" {
+		return cfg, errors.New("history show requires --id")
+	}
+	if cfg.Command == "history-restore" {
+		if cfg.HistoryID == "" || cfg.HistoryItemID == "" || cfg.Destination == "" {
+			return cfg, errors.New("history restore requires --id, --item-id, and --destination")
+		}
+		if cfg.Format != "plain" {
+			return cfg, errors.New("history restore supports plain output only")
+		}
+	}
+	if cfg.Format == "sarif" && cfg.Command != "analyze" {
+		return cfg, errors.New("SARIF format is only supported for analyze")
+	}
+	if cfg.Format != "plain" && cfg.Format != "markdown" && cfg.Format != "json" && cfg.Format != "sarif" {
 		return cfg, fmt.Errorf("unsupported format %q", cfg.Format)
 	}
 	if cfg.GroupMode != "repo" && cfg.GroupMode != "depth" {
@@ -292,7 +420,7 @@ func ParseConfig(args []string) (Options, error) {
 
 func validHelpTopic(topic string) bool {
 	switch topic {
-	case "analyze", "clean", "doctor", "tui", "diff":
+	case "analyze", "clean", "classify", "doctor", "tui", "diff", "rules", "rules-list", "rules-explain", "history", "history-list", "history-show", "history-restore":
 		return true
 	default:
 		return false
