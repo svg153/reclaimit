@@ -321,3 +321,13 @@ Focused pull requests, bug reports, category proposals, and documentation improv
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+[![CI](https://github.com/svg153/reclaimit/actions/workflows/ci.yml/badge.svg)](https://github.com/svg153/reclaimit/actions/workflows/ci.yml)
+
+## Architecture
+
+```mermaid
+flowchart LR
+  S[Sources] --> C[reclaimit collectors]
+  C --> Q[Quality gates] --> R[Reports / PRs]
+```
