@@ -71,7 +71,7 @@ func TestServerProtocolBootstrapRejectsUnknownTools(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	sort.Strings(names)
-	if !reflect.DeepEqual(names, []string{"explain", "inspect", "list", "overview"}) {
+	if !reflect.DeepEqual(names, []string{"classify", "explain", "inspect", "list", "overview"}) {
 		t.Fatalf("bootstrap tools=%v, want exactly overview, list, inspect, and explain", names)
 	}
 	result, err := clientSession.CallTool(context.Background(), &mcp.CallToolParams{
@@ -141,7 +141,7 @@ func TestServerProtocolOverviewAndListTools(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	sort.Strings(names)
-	if !reflect.DeepEqual(names, []string{"explain", "inspect", "list", "overview"}) {
+	if !reflect.DeepEqual(names, []string{"classify", "explain", "inspect", "list", "overview"}) {
 		t.Errorf("tools = %v, want exactly overview, list, inspect, and explain", names)
 	}
 	for _, name := range []string{"overview", "list"} {
@@ -349,7 +349,7 @@ func TestServerProtocolInspectAndExplainConfinePaths(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	sort.Strings(names)
-	if !reflect.DeepEqual(names, []string{"explain", "inspect", "list", "overview"}) {
+	if !reflect.DeepEqual(names, []string{"classify", "explain", "inspect", "list", "overview"}) {
 		t.Errorf("tools = %v, want overview, list, inspect, explain", names)
 	}
 

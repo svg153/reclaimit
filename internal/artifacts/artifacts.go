@@ -68,12 +68,14 @@ type Report struct {
 
 // Options configure a classification run. Git defaults to the real git
 // binary; tests inject a simulated runner. Workers bounds concurrent
-// classification of direct children of Root.
+// classification of direct children of Root. MaxEntries limits all discovered
+// entries and size-walk work; zero preserves the legacy unlimited behavior.
 type Options struct {
 	Root         string
 	Workers      int
 	VerifyRemote bool
 	Git          GitRunner
+	MaxEntries   int64
 }
 
 // Classify scans the direct children of opts.Root and classifies each git
@@ -91,6 +93,7 @@ func Classify(ctx context.Context, opts Options) (Report, error) {
 	if opts.Workers <= 0 {
 		opts.Workers = defaultWorkers
 	}
+	budget := newEntryBudget(opts.MaxEntries)
 	rootInfo, err := os.Stat(opts.Root)
 	if err != nil {
 		return Report{}, fmt.Errorf("classify root: %w", err)
@@ -98,8 +101,11 @@ func Classify(ctx context.Context, opts Options) (Report, error) {
 	if !rootInfo.IsDir() {
 		return Report{}, fmt.Errorf("%s is not a directory", opts.Root)
 	}
-	entries, err := os.ReadDir(opts.Root)
+	entries, err := budget.readDir(opts.Root)
 	if err != nil {
+		if errors.Is(err, ErrTraversalBudgetExceeded) {
+			return Report{}, err
+		}
 		return Report{}, fmt.Errorf("reading classify root: %w", err)
 	}
 
@@ -120,7 +126,7 @@ func Classify(ctx context.Context, opts Options) (Report, error) {
 			defer wg.Done()
 			limits <- struct{}{}
 			defer func() { <-limits }()
-			found := scanDir(ctx, opts.Git, path, opts.VerifyRemote)
+			found := scanDir(ctx, opts.Git, path, opts.VerifyRemote, budget)
 			mu.Lock()
 			defer mu.Unlock()
 			classified = append(classified, found...)
@@ -130,6 +136,9 @@ func Classify(ctx context.Context, opts Options) (Report, error) {
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
 	}
+	if budget.exceeded {
+		return Report{}, ErrTraversalBudgetExceeded
+	}
 
 	sort.Slice(classified, func(i, j int) bool { return classified[i].Path < classified[j].Path })
 	return Report{Root: opts.Root, Entries: classified, Summaries: summarize(classified)}, nil
@@ -138,16 +147,17 @@ func Classify(ctx context.Context, opts Options) (Report, error) {
 // scanDir classifies dir itself when it carries git metadata, otherwise it
 // descends into dir's children and reports it as an orphan when no artifact
 // is found below it.
-func scanDir(ctx context.Context, git GitRunner, dir string, verifyRemote bool) []Entry {
+func scanDir(ctx context.Context, git GitRunner, dir string, verifyRemote bool, budget *entryBudget) []Entry {
 	switch gitMetadataKind(dir) {
 	case metadataDangling:
-		return []Entry{orphanEntry(dir, danglingReason(dir))}
+		return []Entry{orphanEntryWithBudget(dir, danglingReason(dir), budget)}
 	case metadataRepo, metadataWorktree:
-		return []Entry{classifyRepoWithOptions(ctx, git, dir, verifyRemote)}
+		return []Entry{classifyRepoWithBudget(ctx, git, dir, verifyRemote, budget)}
 	}
 
-	entries, err := os.ReadDir(dir)
+	entries, err := budget.readDir(dir)
 	if err != nil {
+		if errors.Is(err, ErrTraversalBudgetExceeded) { return nil }
 		return []Entry{{Path: dir, Verdict: VerdictUnknown, Reason: fmt.Sprintf("unreadable directory: %v", err)}}
 	}
 	found := make([]Entry, 0, len(entries))
@@ -158,10 +168,10 @@ func scanDir(ctx context.Context, git GitRunner, dir string, verifyRemote bool) 
 		if !entry.IsDir() {
 			continue
 		}
-		found = append(found, scanDir(ctx, git, filepath.Join(dir, entry.Name()), verifyRemote)...)
+		found = append(found, scanDir(ctx, git, filepath.Join(dir, entry.Name()), verifyRemote, budget)...)
 	}
 	if len(found) == 0 {
-		return []Entry{orphanEntry(dir, "no git metadata found; leftover of a pruned worktree or deleted clone")}
+		return []Entry{orphanEntryWithBudget(dir, "no git metadata found; leftover of a pruned worktree or deleted clone", budget)}
 	}
 	return found
 }
@@ -226,8 +236,8 @@ func danglingReason(path string) string {
 	return "unreadable or malformed .git pointer file"
 }
 
-func orphanEntry(path, reason string) Entry {
-	size, _ := dirSize(path)
+func orphanEntryWithBudget(path, reason string, budget *entryBudget) Entry {
+	size, _ := dirSizeWithBudget(path, budget)
 	return Entry{Path: path, Bytes: size, Verdict: VerdictOrphanReview, Reason: reason}
 }
 
@@ -238,7 +248,11 @@ func classifyRepo(ctx context.Context, git GitRunner, path string) Entry {
 }
 
 func classifyRepoWithOptions(ctx context.Context, git GitRunner, path string, verifyRemote bool) Entry {
-	bytes, _ := dirSize(path)
+	return classifyRepoWithBudget(ctx, git, path, verifyRemote, newEntryBudget(0))
+}
+
+func classifyRepoWithBudget(ctx context.Context, git GitRunner, path string, verifyRemote bool, budget *entryBudget) Entry {
+	bytes, _ := dirSizeWithBudget(path, budget)
 	entry := Entry{Path: path, Bytes: bytes}
 
 	remotes, err := git(ctx, path, "remote")
